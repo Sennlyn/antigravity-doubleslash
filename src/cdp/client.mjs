@@ -1,0 +1,552 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import { EventEmitter } from 'node:events';
+import { assertLoopbackHost } from '../config.mjs';
+import { LoopbackWebSocket } from './ws.mjs';
+import {
+  analyzeBrowserVersion,
+  filterCandidateTargets,
+  redactTargetUrl,
+} from './targets.mjs';
+import { buildInjectedScript, GLOBAL_NAMESPACE } from '../injected/bundle.mjs';
+import { discoverCapabilities, UsageStore } from '../discovery/scanner.mjs';
+import { resolveDiscoveryPaths } from '../discovery/paths.mjs';
+
+export function fetchCdpJson(host, port, endpointPath, { timeoutMs = 2500 } = {}) {
+  assertLoopbackHost(host);
+  return new Promise((resolve, reject) => {
+    const req = http.get(
+      {
+        hostname: host,
+        port,
+        path: endpointPath,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`CDP HTTP ${res.statusCode} on ${endpointPath}`));
+          return;
+        }
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            resolve(parsed);
+          } catch (err) {
+            reject(new Error(`Invalid JSON from CDP ${endpointPath}: ${err.message}`));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`CDP request to ${host}:${port}${endpointPath} timed out`));
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+/**
+ * Lightweight CDP JSON-RPC session over LoopbackWebSocket.
+ */
+export class CdpSession extends EventEmitter {
+  constructor(wsUrl) {
+    super();
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.closed = false;
+  }
+
+  connect({ timeoutMs = 4000 } = {}) {
+    return new Promise((resolve, reject) => {
+      const ws = new LoopbackWebSocket(this.wsUrl, { handshakeTimeoutMs: timeoutMs });
+      this.ws = ws;
+      let settled = false;
+
+      ws.once('open', () => {
+        settled = true;
+        resolve(this);
+      });
+
+      ws.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+
+      ws.on('message', (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (typeof msg.id === 'number') {
+          const entry = this.pending.get(msg.id);
+          if (!entry) return;
+          this.pending.delete(msg.id);
+          clearTimeout(entry.timer);
+          if (msg.error) {
+            entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+          } else {
+            entry.resolve(msg.result);
+          }
+          return;
+        }
+        if (typeof msg.method === 'string') {
+          this.emit('event', msg);
+          this.emit(msg.method, msg.params || {});
+        }
+      });
+
+      ws.on('close', () => {
+        this.closed = true;
+        for (const [, entry] of this.pending.entries()) {
+          clearTimeout(entry.timer);
+          entry.reject(new Error('CDP WebSocket closed before response arrived.'));
+        }
+        this.pending.clear();
+        this.emit('close');
+      });
+    });
+  }
+
+  send(method, params = {}, { timeoutMs = 5000 } = {}) {
+    if (this.closed || !this.ws || this.ws.readyState !== 1) {
+      return Promise.reject(new Error(`Cannot send ${method}: CDP session is closed.`));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP command ${method} timed out after ${timeoutMs}ms.`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  close() {
+    this.closed = true;
+    if (this.ws) {
+      this.ws.close();
+    }
+  }
+}
+
+const RUNTIME_HUB_PROBE_EXPRESSION = `(() => {
+  try {
+    if (window.top && window !== window.top) return { isHub: false, reason: "iframe" };
+    const appProduct = window.__APP_CONFIG__ && window.__APP_CONFIG__.productName;
+    const hasPreloadGlobals = Boolean(
+      window.electronNative || window.nativeStorage || window.agyComputerPreview
+    );
+    const hasComposerContainer = Boolean(
+      document.querySelector('[data-testid="agent-input-box"], #antigravity\\\\.agentSidePanelInputBox')
+    );
+    const isHub = appProduct === "antigravity" || hasPreloadGlobals || hasComposerContainer;
+    if (!isHub) {
+      return { isHub: false, reason: "not-antigravity-hub" };
+    }
+    const composerEditor = document.querySelector(
+      '[data-testid="agent-input-box"] [data-lexical-editor="true"], #antigravity\\\\.agentSidePanelInputBox [data-lexical-editor="true"], [data-lexical-editor="true"][contenteditable="true"]'
+    );
+    return {
+      isHub: true,
+      appVersion: (window.__APP_CONFIG__ && window.__APP_CONFIG__.appVersion) || "",
+      hasPreloadGlobals,
+      composerFound: Boolean(composerEditor),
+      editorTag: composerEditor ? composerEditor.tagName.toLowerCase() : "",
+      isLexical: Boolean(composerEditor && (composerEditor.getAttribute("data-lexical-editor") === "true" || composerEditor.__lexicalEditor)),
+      pickerMounted: Boolean(window.${GLOBAL_NAMESPACE} && window.${GLOBAL_NAMESPACE}.mounted),
+    };
+  } catch (e) {
+    return { isHub: false, reason: "probe-exception" };
+  }
+})()`;
+
+/**
+ * Verifies via read-only Runtime.evaluate that a loopback page target is genuinely an
+ * Antigravity Desktop Hub window (and never a localhost dev app opened inside the browser pane).
+ */
+export async function probeHubWindowTarget(session) {
+  const evalRes = await session.send('Runtime.evaluate', {
+    expression: RUNTIME_HUB_PROBE_EXPRESSION,
+    returnByValue: true,
+  });
+  return evalRes?.result?.value || { isHub: false, reason: 'empty-result' };
+}
+
+/**
+ * Injects or hot-updates the picker into a single verified target.
+ */
+export async function attachSessionToHubTarget(
+  target,
+  payload,
+  { onUsageSelection = null, keepAlive = true } = {}
+) {
+  const session = new CdpSession(target.webSocketDebuggerUrl);
+  await session.connect();
+
+  try {
+    const probe = await probeHubWindowTarget(session);
+    if (!probe.isHub) {
+      session.close();
+      return { attached: false, targetId: target.id, reason: probe.reason || 'not-hub', probe };
+    }
+
+    await session.send('Page.enable');
+    await session.send('Runtime.enable');
+
+    if (keepAlive && typeof onUsageSelection === 'function') {
+      try {
+        await session.send('Runtime.addBinding', { name: '__agyPickerRecordUsage' });
+        session.on('Runtime.bindingCalled', (params) => {
+          if (params?.name === '__agyPickerRecordUsage' && typeof params.payload === 'string') {
+            try {
+              const ids = JSON.parse(params.payload);
+              if (Array.isArray(ids)) onUsageSelection(ids);
+            } catch {
+              // Ignore malformed payload
+            }
+          }
+        });
+      } catch {
+        // Binding already exists or unsupported: non-fatal
+      }
+    }
+
+    const scriptSource = buildInjectedScript(payload);
+    const docRes = await session.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: scriptSource,
+    });
+    const scriptIdentifier = docRes?.identifier || '';
+
+    const evalRes = await session.send('Runtime.evaluate', {
+      expression: `${scriptSource}; window.${GLOBAL_NAMESPACE} ? window.${GLOBAL_NAMESPACE}.getStatus() : null`,
+      returnByValue: true,
+    });
+
+    const status = evalRes?.result?.value || null;
+    if (!keepAlive) {
+      session.close();
+    }
+
+    return {
+      attached: true,
+      targetId: target.id,
+      safeUrl: target.safeUrl || redactTargetUrl(target.url),
+      title: target.title,
+      probe,
+      status,
+      session: keepAlive ? session : null,
+      scriptIdentifier,
+    };
+  } catch (err) {
+    session.close();
+    throw err;
+  }
+}
+
+/**
+ * Cleanly detaches and invokes `window.__agySlashMultiPicker.destroy()` across all active Hub windows.
+ */
+export async function detachFromAntigravity({ host, port }) {
+  const versionInfo = await fetchCdpJson(host, port, '/json/version');
+  const browserCheck = analyzeBrowserVersion(versionInfo);
+  if (!browserCheck.eligible) {
+    return { detachedCount: 0, skippedReason: 'not-electron-antigravity', browserCheck };
+  }
+
+  const rawTargets = await fetchCdpJson(host, port, '/json/list');
+  const { candidates } = filterCandidateTargets(rawTargets);
+
+  let detachedCount = 0;
+  const details = [];
+
+  for (const target of candidates) {
+    const session = new CdpSession(target.webSocketDebuggerUrl);
+    try {
+      await session.connect();
+      const probe = await probeHubWindowTarget(session);
+      if (probe.isHub) {
+        const res = await session.send('Runtime.evaluate', {
+          expression: `Boolean(window.${GLOBAL_NAMESPACE} && typeof window.${GLOBAL_NAMESPACE}.destroy === "function" && window.${GLOBAL_NAMESPACE}.destroy())`,
+          returnByValue: true,
+        });
+        const wasDestroyed = Boolean(res?.result?.value);
+        if (wasDestroyed) detachedCount += 1;
+        details.push({
+          targetId: target.id,
+          title: target.title,
+          url: target.safeUrl,
+          destroyed: wasDestroyed,
+        });
+      }
+    } catch (err) {
+      details.push({
+        targetId: target.id,
+        url: target.safeUrl,
+        destroyed: false,
+        error: err.message,
+      });
+    } finally {
+      session.close();
+    }
+  }
+
+  return { detachedCount, details };
+}
+
+/**
+ * Long-running or one-shot CDP companion daemon that keeps all Antigravity Hub windows
+ * synchronized with local Skill/MCP changes and usage frequency signals.
+ */
+export class PickerDaemon {
+  constructor(options) {
+    this.options = options;
+    this.usageStore = new UsageStore();
+    this.usageStore.load();
+    this.catalog = null;
+    this.activeSessions = new Map(); // targetId -> { session, scriptIdentifier, safeUrl }
+    this.watchers = [];
+    this.pollTimer = null;
+    this.reloadDebounceTimer = null;
+    this.stopped = false;
+  }
+
+  buildPayload() {
+    if (!this.catalog) {
+      this.catalog = discoverCapabilities({
+        workspaceDir: this.options.workspace || '',
+      });
+    }
+    return {
+      items: this.catalog.items,
+      workspaceSignals: this.catalog.workspaceSignals,
+      usageMap: this.usageStore.getSnapshot(),
+      config: {
+        mcpTemplate: this.options.mcpTemplate,
+        includeAutoSkills: Boolean(this.options.includeAutoSkills),
+      },
+    };
+  }
+
+  async refreshCatalogAndBroadcast({ log = true } = {}) {
+    this.catalog = discoverCapabilities({
+      workspaceDir: this.options.workspace || '',
+    });
+    const payload = this.buildPayload();
+    const scriptSource = buildInjectedScript(payload);
+
+    for (const [targetId, entry] of this.activeSessions.entries()) {
+      const { session } = entry;
+      if (session.closed) {
+        this.activeSessions.delete(targetId);
+        continue;
+      }
+      try {
+        if (entry.scriptIdentifier) {
+          await session
+            .send('Page.removeScriptToEvaluateOnNewDocument', {
+              identifier: entry.scriptIdentifier,
+            })
+            .catch(() => {});
+        }
+        const docRes = await session.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: scriptSource,
+        });
+        entry.scriptIdentifier = docRes?.identifier || '';
+        await session.send('Runtime.evaluate', {
+          expression: `window.${GLOBAL_NAMESPACE} && window.${GLOBAL_NAMESPACE}.updatePayload(${JSON.stringify(payload)})`,
+          returnByValue: true,
+        });
+      } catch {
+        session.close();
+        this.activeSessions.delete(targetId);
+      }
+    }
+
+    if (log) {
+      const { stats } = this.catalog;
+      console.log(
+        `[agy-picker] 索引已刷新: ${stats.slashSkills} 可插入 Skills (另 ${stats.autoOnlySkills} 仅自动触发), ${stats.totalMcps} MCP 服务`
+      );
+    }
+  }
+
+  async syncTargetsOnce({ keepAlive = true, quiet = false } = {}) {
+    const { host, port } = this.options;
+    const versionInfo = await fetchCdpJson(host, port, '/json/version');
+    const browserCheck = analyzeBrowserVersion(versionInfo);
+    if (!browserCheck.eligible) {
+      throw new Error(
+        `端口 ${host}:${port} 对应的是外部浏览器 (${browserCheck.browser || 'Unknown'}) 而非 Antigravity 桌面客户端。`
+      );
+    }
+
+    const rawTargets = await fetchCdpJson(host, port, '/json/list');
+    const { candidates, skipped } = filterCandidateTargets(rawTargets);
+    const payload = this.buildPayload();
+    const attached = [];
+
+    // Prune closed targets no longer in /json/list
+    const liveIds = new Set(candidates.map((c) => c.id));
+    for (const [id, entry] of this.activeSessions.entries()) {
+      if (!liveIds.has(id) || entry.session.closed) {
+        entry.session.close();
+        this.activeSessions.delete(id);
+      }
+    }
+
+    for (const target of candidates) {
+      if (keepAlive && this.activeSessions.has(target.id)) {
+        attached.push({
+          targetId: target.id,
+          safeUrl: target.safeUrl,
+          reused: true,
+        });
+        continue;
+      }
+
+      const result = await attachSessionToHubTarget(target, payload, {
+        keepAlive,
+        onUsageSelection: (ids) => {
+          this.usageStore.recordSelection(ids);
+        },
+      });
+
+      if (result.attached) {
+        if (keepAlive && result.session) {
+          result.session.once('close', () => {
+            this.activeSessions.delete(target.id);
+          });
+          this.activeSessions.set(target.id, {
+            session: result.session,
+            scriptIdentifier: result.scriptIdentifier,
+            safeUrl: result.safeUrl,
+          });
+        }
+        attached.push(result);
+        if (!quiet) {
+          console.log(
+            `[agy-picker] 已挂载主窗口 (${result.title || 'Antigravity'} · ${result.safeUrl})`
+          );
+        }
+      }
+    }
+
+    return { attached, skippedCount: skipped.length, stats: this.catalog.stats };
+  }
+
+  setupDirectoryWatchers() {
+    const paths = resolveDiscoveryPaths({ workspaceDir: this.options.workspace || '' });
+    const watchTargets = [
+      ...paths.globalSkillDirs,
+      paths.globalPluginsDir,
+      paths.mcpMetadataDir,
+      ...paths.workspaceSkillDirs,
+      ...paths.workspacePluginDirs,
+    ];
+
+    const triggerReload = () => {
+      clearTimeout(this.reloadDebounceTimer);
+      this.reloadDebounceTimer = setTimeout(() => {
+        if (!this.stopped) {
+          this.refreshCatalogAndBroadcast({ log: true }).catch(() => {});
+        }
+      }, 650);
+    };
+
+    for (const dir of watchTargets) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        const watcher = fs.watch(dir, { persistent: false }, () => triggerReload());
+        watcher.on('error', () => {});
+        this.watchers.push(watcher);
+      } catch {
+        // fs.watch unsupported or unreadable path: ignore silently
+      }
+    }
+  }
+
+  async start() {
+    this.stopped = false;
+    this.buildPayload();
+    const { stats } = this.catalog;
+    console.log(
+      `[agy-picker] 本地能力索引完成: ${stats.slashSkills} Skills + ${stats.totalMcps} MCP (零联网 / 只读模式)`
+    );
+    console.log(
+      `[agy-picker] 正在监听 Antigravity CDP (${this.options.host}:${this.options.port})… 按 Ctrl+C 停止`
+    );
+
+    this.setupDirectoryWatchers();
+
+    let lastWaitingNotice = 0;
+    const tick = async () => {
+      if (this.stopped) return;
+      try {
+        const res = await this.syncTargetsOnce({ keepAlive: true, quiet: false });
+        if (res.attached.length === 0 && Date.now() - lastWaitingNotice > 15000) {
+          lastWaitingNotice = Date.now();
+          console.log('[agy-picker] CDP 已连通，等待 Antigravity 主窗口就绪…');
+        }
+      } catch (err) {
+        if (Date.now() - lastWaitingNotice > 15000) {
+          lastWaitingNotice = Date.now();
+          console.log(
+            `[agy-picker] 等待 CDP 端口 ${this.options.host}:${this.options.port} (${err.message}) — 请确认已用 ./scripts/launch-agy-cdp.sh 启动`
+          );
+        }
+      }
+    };
+
+    await tick();
+    this.pollTimer = setInterval(tick, this.options.pollIntervalMs || 2500);
+  }
+
+  async stop({ detachFromPages = false } = {}) {
+    this.stopped = true;
+    clearInterval(this.pollTimer);
+    clearTimeout(this.reloadDebounceTimer);
+
+    for (const w of this.watchers) {
+      try {
+        w.close();
+      } catch {
+        // Ignore
+      }
+    }
+    this.watchers = [];
+
+    for (const [, entry] of this.activeSessions.entries()) {
+      if (detachFromPages && !entry.session.closed) {
+        try {
+          if (entry.scriptIdentifier) {
+            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', {
+              identifier: entry.scriptIdentifier,
+            });
+          }
+          await entry.session.send('Runtime.evaluate', {
+            expression: `window.${GLOBAL_NAMESPACE} && window.${GLOBAL_NAMESPACE}.destroy()`,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+      entry.session.close();
+    }
+    this.activeSessions.clear();
+  }
+}

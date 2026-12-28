@@ -1,0 +1,128 @@
+# DoubleSlash (`antigravity-doubleslash`)
+
+面向 **Google Antigravity 桌面端（Electron）** 的零侵入本地伴随工具：在聊天主输入框中输入 `//` 时就地弹出悬浮面板，结合当前草稿内容实时推荐本机已安装的 **Skills** 与 **MCP 服务**，支持键盘/鼠标多选并一次性同步回输入框。
+
+## 分发形态与安全边界说明
+
+1. **并非 Marketplace 原生插件**：Antigravity 原生插件（`plugin.json`）与 `hooks.json` 生命周期仅在消息发送后执行，不提供聊天主输入框按键拦截或悬浮弹窗接口。本工具作为**独立本地伴随工具（启动脚本 + 本地 CDP 挂载进程）**运行。
+2. **零侵入客户端与配置**：
+   - 不修改 Antigravity 安装目录（如 macOS `/Applications/Antigravity.app`、`app.asar` 及代码签名）。
+   - 对 `~/.gemini/config/` 与 `~/.gemini/antigravity/mcp/` 仅做只读扫描；禁止读取或修改 `~/.gemini/config/config.json`；解析 `mcp_config.json` 时自动剥离 `env`、`headers`、`token`、`key`、`args` 等凭据字段。
+   - 推荐与检索 100% 本地离线执行（中英双语 BM25 + 前缀/子串匹配 + 本地使用频率加权），不联网、不消耗模型 Token。
+3. **`--remote-debugging-port` 本地安全边界**：
+   - 本工具通过独立启动脚本传入 `--remote-debugging-port`（默认 `9223`，强制仅绑定回环地址 `127.0.0.1`，拒绝 `0.0.0.0` 或外部地址）。
+   - **风险提示**：开启本地调试端口期间，本机当前系统用户权限下的其他本地进程在理论上也可连接 `127.0.0.1:<port>` 访问渲染器调试接口。使用完毕后若无需继续使用，可按下方「卸载与恢复默认状态」退出并正常重开 Antigravity。
+
+## 环境要求
+
+- **Node.js `>= 18.0.0`**（纯原生 ESM 实现，**零第三方依赖**，下载或克隆仓库后无需执行 `npm install` 即可直接运行）。
+- **Google Antigravity 桌面端**（支持 macOS；核心 Node 代码跨平台，附带 Windows PowerShell 与 Linux 启动脚本扩展位）。
+
+## 快速开始
+
+### 0. 获取仓库（零依赖，无需 `npm install`）
+
+```bash
+git clone https://github.com/Sennlyn/antigravity-doubleslash.git
+cd antigravity-doubleslash
+```
+
+### 1. 以本地 CDP 模式启动 Antigravity
+
+> 如果 Antigravity 当前已在运行，请先按 `Cmd + Q`（Windows/Linux 完全退出进程）关闭现有实例，否则 Electron 单实例锁会忽略新启动参数。
+
+**macOS：**
+
+```bash
+chmod +x ./scripts/launch-agy-cdp.sh
+# 方式 A：若已手动退出 Antigravity，直接启动并同时运行推荐器守护进程
+./scripts/launch-agy-cdp.sh --with-daemon
+
+# 方式 B：分步执行（支持 --restart 自动请求优雅退出已有实例并重开）
+./scripts/launch-agy-cdp.sh --restart
+node ./src/cli.mjs start
+```
+
+**Windows (PowerShell)：**
+
+```powershell
+.\scripts\launch-agy-cdp.ps1 -WithDaemon
+```
+
+**Linux：**
+
+```bash
+chmod +x ./scripts/launch-agy-cdp.linux.sh
+./scripts/launch-agy-cdp.linux.sh
+node ./src/cli.mjs start
+```
+
+### 2. 环境自检（`doctor`）
+
+随时运行以下命令核对 Node 版本、端口连通性、主窗口识别、输入框 DOM 探测及本地 Skill / MCP 索引数量：
+
+```bash
+node ./src/cli.mjs doctor
+```
+
+## 交互与插入规则
+
+在 Antigravity **聊天主输入框**中（搜索框、设置弹窗、代码编辑器等其他输入控件不会触发）：
+
+- **触发**：在**行首**或**空白字符后**输入 `//` 即弹出面板；输入 `https://`、`http://`、`file://`、文件路径中的 `//` 或处于中文输入法拼音候选组合态时均不会误触。
+- **实时过滤与推荐**：
+  - 仅输入 `//` 时，自动提取输入框内除 `//` 外的已有草稿文本进行中英双语 BM25 相关性推荐；
+  - `//` 后继续输入关键词（如 `//ui`、`//调试`）实时过滤并高亮匹配项。
+- **键盘操作**：
+  - `↑` / `↓`：移动当前高亮项
+  - `Space`：勾选 / 取消勾选当前项（支持跨分类多选）
+  - `Tab` / `Shift + Tab`：在 `推荐`、`Skill`、`MCP` 三个分类间切换
+  - `Enter`：若已用 `Space` 勾选多项则一次性插入全部已选项；若未勾选则直接插入当前高亮项
+  - `Esc` 或再敲一个 `/`（即 `///`）：立即关闭弹窗并保留普通文本
+- **插入位置与编辑器同步**：
+  - **Skill**：自动清除触发位置的 `//<query>`，并将所选 Skill 统一前置到输入框最开头（如 `/skill-a /skill-b 原有草稿`），自动去重且保留行内已有的 `@` 引用胶囊。
+  - **MCP**：在消息末尾追加或合并显式路由提示（默认 `[优先使用 MCP: server-a, server-b]`）；若对应 MCP 已导出为 `/` Skill 则按 Skill 前置插入。
+
+## CLI 命令与参数
+
+```text
+node ./src/cli.mjs [command] [options]
+
+命令:
+  start      常驻守护模式：自动连接多窗口并监听本地 Skill/MCP 变更热更新 (默认)
+  attach     单次挂载模式：向当前已打开的主窗口注入/更新后立即退出
+  doctor     运行完整自检报告
+  detach     在线一键卸载：移除所有主窗口内的 Shadow DOM 宿主节点与事件监听
+  index      只读打印当前扫描到的 Skills 与脱敏后的 MCP 服务列表
+
+常用参数 / 环境变量:
+  -p, --port <port>          本地 CDP 端口 (默认 9223，环境变量 AGY_CDP_PORT)
+      --mcp-template <tpl>   自定义 MCP 路由提示模板，使用 <list> 占位
+                             (默认 "[优先使用 MCP: <list>]"，环境变量 AGY_MCP_TEMPLATE)
+  -w, --workspace <path>     可选：附加扫描指定工作区下的 .agents/skills 与工程特征
+      --include-auto-skills  包含标记了 disable-slash-command: true 的技能
+      --json                 输出结构化 JSON（适用于 doctor / index / detach）
+```
+
+本地使用频率统计默认保存在操作系统用户标准数据目录（优先 `$XDG_DATA_HOME/agy-slash-multi-picker/usage.json`，macOS/Linux 默认回退 `~/.local/share/agy-slash-multi-picker/usage.json`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\usage.json`），不写入项目目录或客户端安装目录。
+
+## 卸载与恢复默认状态
+
+1. **在线即时卸载页面注入**（无需重启客户端）：
+   - 在运行 `start` 的终端按 `Ctrl + C`（退出时会自动调用页面 `destroy()` 清理）；或单独执行：
+     ```bash
+     node ./src/cli.mjs detach
+     ```
+   - 卸载后 `#agy-slash-multi-picker-host` Shadow DOM 宿主节点与全部事件监听器即刻移除，页面无任何残留。
+2. **关闭本地 CDP 调试端口**：
+   - 完全退出 Antigravity 后，按日常方式从应用程序图标启动，即恢复无调试端口的默认运行状态。
+3. **彻底移除本工具**：
+   - 删除本仓库文件夹；如需清除使用频率缓存，一并删除 `~/.local/share/agy-slash-multi-picker`（或对应平台的 `agy-slash-multi-picker` 数据目录）即可。
+
+## 运行测试
+
+```bash
+npm test
+# 或直接执行：
+node --test ./tests/*.test.mjs
+```

@@ -1,0 +1,26 @@
+{
+  "name": "antigravity-doubleslash",
+  "version": "0.1.2",
+  "description": "DoubleSlash — Zero-intrusion local CDP companion tool for Antigravity Desktop: inline // multi-select recommender for Skills and MCP servers.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sennlyn/antigravity-doubleslash.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "doubleslash": "./src/cli.mjs",
+    "agy-doubleslash": "./src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node ./src/cli.mjs start",
+    "attach": "node ./src/cli.mjs attach",
+    "doctor": "node ./src/cli.mjs doctor",
+    "detach": "node ./src/cli.mjs detach",
+    "index": "node ./src/cli.mjs index",
+    "test": "node --test ./tests/*.test.mjs"
+  }
+}
