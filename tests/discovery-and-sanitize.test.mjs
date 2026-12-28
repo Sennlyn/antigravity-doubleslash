@@ -388,26 +388,78 @@ test('discoverCapabilities includes builtin skills/plugins, flags official marke
     ],
   });
 
-  // Builtin sorted first, then official, then third-party
+  // ONLY Antigravity built-in directory items count as official (tier 1);
+  // marketplace/website downloads and third-party plugins are tier 0 ("其他").
   assert.equal(catalog.plugins[0].name, 'core-pack');
-  assert.equal(catalog.plugins[0].officialTier, 2);
-  assert.equal(catalog.plugins[1].name, 'official-kit');
-  assert.equal(catalog.plugins[1].officialTier, 1);
-  assert.equal(catalog.plugins[1].mcpCount, 1);
+  assert.equal(catalog.plugins[0].officialTier, 1);
+  assert.equal(catalog.plugins[0].isOfficial, true);
+  assert.match(catalog.plugins[0].sourceLabel, /^官方内置/);
+  const offKit = catalog.plugins.find((p) => p.name === 'official-kit');
+  assert.ok(offKit);
+  assert.equal(offKit.officialTier, 0);
+  assert.equal(offKit.isOfficial, false);
+  assert.match(offKit.sourceLabel, /^其他/);
+  assert.equal(offKit.mcpCount, 1);
 
   assert.equal(catalog.skills[0].name, 'core-guide');
-  assert.equal(catalog.skills[0].officialTier, 2);
+  assert.equal(catalog.skills[0].officialTier, 1);
   assert.ok(catalog.logoMap[catalog.skills[0].logoKey], 'Should pick up fallback logo.svg in builtin skill');
-  assert.equal(catalog.skills[1].name, 'off-skill');
-  assert.equal(catalog.skills[1].officialTier, 1);
+  const offSkill = catalog.skills.find((s) => s.name === 'off-skill');
+  assert.ok(offSkill);
+  assert.equal(offSkill.officialTier, 0);
+  assert.equal(offSkill.isOfficial, false);
 
-  // Active MCP Servers strictly match config/mcp_config.json, enriched with official plugin ownership
-  assert.deepEqual(catalog.mcps.map((m) => m.name), ['off-mcp', 'ext-srv']);
-  assert.equal(catalog.mcps[0].officialTier, 1);
+  // Active MCP Servers strictly match config/mcp_config.json
+  assert.deepEqual(catalog.mcps.map((m) => m.name).sort(), ['ext-srv', 'off-mcp']);
+  const offMcp = catalog.mcps.find((m) => m.name === 'off-mcp');
+  assert.equal(offMcp.officialTier, 0);
+  assert.equal(offMcp.isOfficial, false);
   assert.equal(catalog.rules.length, 1);
   assert.equal(catalog.agents.length, 1);
   assert.equal(catalog.agents[0].name, 'reviewer');
   assert.equal(catalog.stats.skillsAndRulesCount, 2); // 1 builtin standalone skill + 1 rule (plugin skill excluded)
+});
+
+test('discoverCapabilities extracts GitHub origin URLs cleanly from plugin.json and local origins.json', (t) => {
+  const fakeHome = makeTempDir();
+  const dataDir = makeTempDir();
+  t.after(() => {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const pluginDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'demo-tool');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDir, 'plugin.json'),
+    JSON.stringify({
+      name: 'demo-tool',
+      description: 'Demo plugin with GitHub repo',
+      repository: 'git+https://user:secret_pass@github.com/example-org/demo-tool.git',
+    })
+  );
+  fs.mkdirSync(path.join(fakeHome, '.gemini', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeHome, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'ext-srv': {} } })
+  );
+  fs.writeFileSync(
+    path.join(dataDir, 'origins.json'),
+    JSON.stringify({ 'mcp:ext-srv': 'https://github.com/example-org/ext-srv' })
+  );
+
+  const catalog = discoverCapabilities({
+    homedir: fakeHome,
+    dataDir,
+    queryPluginList: () => [],
+  });
+  const plg = catalog.plugins.find((p) => p.name === 'demo-tool');
+  assert.equal(plg.originLabel, 'example-org/demo-tool');
+  assert.equal(plg.originUrl, 'https://github.com/example-org/demo-tool');
+  assert.equal(plg.officialTier, 0);
+  const mcp = catalog.mcps.find((m) => m.name === 'ext-srv');
+  assert.equal(mcp.originLabel, 'example-org/ext-srv');
+  assert.equal(mcp.originUrl, 'https://github.com/example-org/ext-srv');
 });
 
 test('extractConciseSummary keeps full multi-sentence descriptions and user descriptions.json overrides safely', (t) => {

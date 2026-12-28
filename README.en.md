@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.4-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.5-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -38,13 +38,13 @@
 
 > Both screenshots below are rendered from this repository's real Shadow DOM UI via headless Chrome at `2×` Retina using 100% synthetic generic demo items. No personal plugins or private configs are shown. (UI copy currently defaults to Chinese with an instant `中 / EN` toggle for descriptions.)
 
-### Light Porcelain Theme · Local Enhanced Mode & Cross-Tab Multi-Select
+### Light Porcelain Theme · Apple Monochrome Grouped Local Shortlist
 
-<img src="docs/assets/picker-light.png" alt="DoubleSlash Light Porcelain theme showing local recommendations and cross-category multi-select" width="100%" />
+<img src="docs/assets/picker-light.png" alt="DoubleSlash Light Porcelain theme showing monochrome grouped local shortlist and left-aligned origin attribution" width="100%" />
 
-### Dark Graphite Theme · AI Semantic Rerank & Floating Detail Popover
+### Dark Graphite Theme · Grouped AI Picks & Monochrome Detail Popover
 
-<img src="docs/assets/picker-dark.png" alt="DoubleSlash Dark Graphite theme showing AI semantic reranking and floating detail popover" width="100%" />
+<img src="docs/assets/picker-dark.png" alt="DoubleSlash Dark Graphite theme showing grouped AI picks and monochrome detail popover with source URL" width="100%" />
 
 ---
 
@@ -54,7 +54,7 @@
 
 | Pain Point | Manual Workflow | With DoubleSlash |
 | :--- | :--- | :--- |
-| **Scattered capabilities** | Plugins, Skills, Rules, Agents, and MCP servers live across built-in, global, and workspace directories with hard-to-recall names | Unified read-only index mirroring Antigravity's `Installed` taxonomy, with built-in and official items pinned first and optional real-time Chinese translation |
+| **Scattered capabilities** | Plugins, Skills, Rules, Agents, and MCP servers live across built-in, global, and workspace directories with hard-to-recall names | Unified read-only index mirroring Antigravity's `Installed` taxonomy: only built-ins are marked `Built-in Official` and pinned first, while downloads are labeled `Other` with GitHub repo attribution |
 | **Single-item entry & broken format** | One `/skill` typed at a time; MCP routing added manually without native pill metadata | Cross-category multi-select inserted in one action as native `Skill / Plugin / MCP / Rule / Agent` pills |
 | **No draft-aware guidance** | Prefix-only search ignores what you are actually asking in the current turn | Extracts existing draft text (excluding `//<query>`), ranks immediately via local BM25, and optionally layers AI semantic reranking with concise reasons |
 | **Fragile client patching** | Editing `app.asar` breaks macOS code signatures and stops working on every update | External `--remote-debugging-port` + isolated Shadow DOM injection keeps the app bundle and signature untouched, with one-command live detach |
@@ -78,11 +78,12 @@ Switch between `Local` and `AI` directly inside the popup header:
   - **Configurable thinking effort**: supports `auto / minimal / low / medium / high / xhigh` (maps Gemini `2.5-*` to `thinkingBudget: 0` and newer families to `thinkingLevel` so reasoning tokens do not exhaust short timeouts), falling back silently to local results on error or timeout.
   - **In-memory LRU & race protection**: drafts are never persisted to disk, and stale requests abort automatically when the draft changes.
 
-### 3. Official Taxonomy Mirror & Focused UI
+### 3. Native Apple Monochrome UI, Grouped Picks & Source Attribution
 - Five tabs mirror Antigravity's `Plugins → Installed` page: `Recommended` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`.
-- Scans `~/.gemini/antigravity/builtin/` (built-in plugins and skills, tier `2`), official Marketplace plugins (`antigravity-plugins-official`, tier `1`), and global/workspace extensions, pinning official entries first in each tab.
-- Solid opaque **Apple Porcelain Light / Graphite Dark** styling with zero `backdrop-filter` blur, uniform `52px` rows (2-line clamp + floating opaque hover popover), sliding segmented-control thumbs, and a fixed-height `46px` docked tray (zero layout shift on check).
-- **On-demand real-time translation**: `start` daemon mode lazily translates visible uncached English descriptions via `POST` into a local cache (`0600` permissions) with instant `中 / EN` toggling; local SVG/PNG official logos are path-checked, script-sanitized, and deduplicated via `logoMap`.
+- **Curated, grouped `Recommended` tab**: separates picks under clean section headers (`Plugins` / `Skills` / `MCP Servers` / `Agents` / `Rules`). AI mode displays **only** AI picks (typically `1–6` items with inline reasons); Local mode caps the default shortlist at `<= 9` items (`<= 3` per kind) with an optional expand toggle.
+- **Strict built-in-only official tier & origin attribution**: only Antigravity built-ins (`~/.gemini/antigravity/builtin/`) are marked official (`官方内置`, `officialTier: 1`); marketplace or website downloads are classified as `Other` (`其他`, `officialTier: 0`). The left-aligned Source column surfaces GitHub repo origins (`owner/repo`) from `plugin.json`, `SKILL.md`, `.git/config`, or user-local `origins.json`, with the full URL shown inside the hover popover.
+- **Restrained Apple monochrome palette**: solid opaque light porcelain / dark graphite sheets with zero `backdrop-filter` blur and no rainbow row washes — system blue is reserved strictly for checked checkboxes and the primary insert button.
+- **On-demand real-time translation**: `start` daemon mode lazily translates visible uncached English descriptions via `POST` into a local cache (`0600` permissions) with instant `中 / EN` toggling; local SVG/PNG logos are path-checked, script-sanitized, and deduplicated via `logoMap`.
 
 ### 4. Zero-Intrusion CDP & Native macOS Menu Bar App
 - Zero third-party Node.js dependencies — clone and run with no `npm install`.
@@ -103,8 +104,8 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 Download the latest release directly from [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) without compiling from source:
 
-- **Installer**: `DoubleSlash-0.9.4-arm64.dmg` (`arm64` · macOS 13+, ~`1.0 MB`)
-- **Checksum**: `DoubleSlash-0.9.4-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.4-arm64.dmg.sha256`)
+- **Installer**: `DoubleSlash-0.9.5-arm64.dmg` (`arm64` · macOS 13+, ~`1.0 MB`)
+- **Checksum**: `DoubleSlash-0.9.5-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`)
 - **Runtime prerequisite**: **Node.js `>= 18`** installed on your machine (auto-detected from Homebrew, `/usr/local/bin`, nvm, volta, asdf, or fnm).
 
 > Release builds are **Ad-hoc signed** (no paid Apple Developer ID notarization). If Gatekeeper blocks first launch, allow it under *System Settings → Privacy & Security*, or run `xattr -cr /Applications/DoubleSlash.app`.
@@ -124,7 +125,7 @@ cd antigravity-doubleslash
 # Build .app (outputs apps/macos/dist/DoubleSlash.app)
 ./apps/macos/build.sh
 
-# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.4-arm64.dmg)
+# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.5-arm64.dmg)
 ./apps/macos/build.sh --dmg
 
 # Build and install to /Applications/DoubleSlash.app
@@ -191,7 +192,7 @@ node ./src/cli.mjs doctor
 | Type after `//` | Filter names, Chinese translations, and English descriptions live |
 | `↑` / `↓` | Move highlighted row |
 | `Space` | Toggle checkbox selection (multi-select across tabs) |
-| `Tab` / `Shift + Tab` | Cycle `Recommended` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` |
+| `←` / `→` | Cycle `Recommended` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` (`Tab` is left untouched) |
 | `Enter` | Insert all checked items, or insert the highlighted row if none are checked |
 | `Esc` or third `/` (`///`) | Close popup and keep plain text |
 | Single-click checkbox or row | Toggle selection without closing the popup |
@@ -237,7 +238,7 @@ Commands:
 | `--include-auto-skills` | off | Include skills marked `disable-slash-command: true` |
 | `--json` | off | Structured JSON output (`doctor` / `index` / `detach` / `prune-cache` / `ai-test`) |
 
-User-local caches live in the OS standard data directory (`$XDG_DATA_HOME/agy-slash-multi-picker/`, falling back to `~/.local/share/agy-slash-multi-picker/` on macOS/Linux or `%LOCALAPPDATA%\agy-slash-multi-picker\` on Windows): `usage.json`, `translations-zh.json` (`0600`), and optional `descriptions.json` overrides (`skill:<name>`, `plugin:<name>`, or `mcp:<server>`). Nothing is written inside the repo or Antigravity installation directory.
+User-local caches live in the OS standard data directory (`$XDG_DATA_HOME/agy-slash-multi-picker/`, falling back to `~/.local/share/agy-slash-multi-picker/` on macOS/Linux or `%LOCALAPPDATA%\agy-slash-multi-picker\` on Windows): `usage.json`, `translations-zh.json` (`0600`), optional `descriptions.json` overrides, and optional `origins.json` source URL overrides (`plugin:<name>`, `skill:<name>`, or `mcp:<server>`). Nothing is written inside the repo or Antigravity installation directory.
 
 ---
 
@@ -273,7 +274,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, and a repo-wide audit preventing hardcoded local usernames or paths (`37 / 37` passing).
+The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, GitHub origin parsing and strict built-in classification, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, and a repo-wide audit preventing hardcoded local usernames or paths (`38 / 38` passing).
 
 ---
 

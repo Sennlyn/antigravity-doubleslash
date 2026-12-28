@@ -19,6 +19,7 @@ import {
   buildInjectedScript,
   HOST_ELEMENT_ID,
   GLOBAL_NAMESPACE,
+  RUNTIME_VERSION,
 } from '../src/injected/bundle.mjs';
 import { PICKER_SHADOW_STYLES } from '../src/injected/ui-styles.mjs';
 
@@ -558,9 +559,14 @@ test('Injected IIFE bundle is idempotent, isolated in Shadow DOM, ignores non-ch
   assert.equal(pickerApi.getStatus().isOpen, true);
   assert.equal(hostEl.getAttribute('data-select-popup'), '');
 
+  // Verify Tab is NOT intercepted anymore; ArrowRight / ArrowLeft switch categories instead
+  const tabEv = new MiniEvent('keydown', { key: 'Tab', target: composerInput });
+  win.dispatchEvent(tabEv);
+  assert.equal(tabEv.defaultPrevented, false, 'Tab must not be consumed for category switching');
+
   // Switch to Skills & Rules tab (recommended -> plugin -> skill_rule) and check both alpha-ui and beta-test
-  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
-  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
   const spaceEv1 = new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput });
   win.dispatchEvent(spaceEv1);
   assert.equal(spaceEv1.defaultPrevented, true);
@@ -569,8 +575,8 @@ test('Injected IIFE bundle is idempotent, isolated in Shadow DOM, ignores non-ch
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
   // Switch to MCP tab (skill_rule -> agent -> mcp) and check gamma-browser
-  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
-  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
   // Confirm with Enter
@@ -741,11 +747,16 @@ test('Lexical contenteditable composer triggers on capture-phase input, preserve
   assert.equal(oldDestroyed, true, 'Must destroy stale previous version before re-mounting');
 
   const api = win[GLOBAL_NAMESPACE];
-  assert.equal(api.version, '0.9.4');
+  assert.equal(api.version, RUNTIME_VERSION);
   // Verify NO glass backdrop-filter blur anywhere in the stylesheet (solid Apple ceramic/graphite material)
   assert.equal(/backdrop-filter/i.test(PICKER_SHADOW_STYLES), false, 'Stylesheet must not use backdrop-filter blur');
   assert.match(PICKER_SHADOW_STYLES, /height:\s*52px;/, 'Rows must use uniform fixed height');
+  assert.match(PICKER_SHADOW_STYLES, /\.group-header\s*\{/, 'Grouped section header styles must be present');
   assert.match(PICKER_SHADOW_STYLES, /\.desc-popover\s*\{/, 'Floating hover popover styles must be present');
+  // Verify monochrome Apple HIG palette (no legacy rainbow tint vars) & left-aligned source column
+  assert.equal(/--p-mcp\b|--p-plugin\b|--p-checked-row-mcp\b/.test(PICKER_SHADOW_STYLES), false, 'Stylesheet must use restrained monochrome tokens');
+  assert.match(PICKER_SHADOW_STYLES, /\.col-head-source\s*\{[^}]*text-align:\s*left;/, 'Source header must be left-aligned');
+  assert.match(PICKER_SHADOW_STYLES, /\.cell-source\s*\{[^}]*align-items:\s*flex-start;/, 'Source column cells must be left-aligned');
   lexicalEl.focus();
 
   // Verify CAPTURE-phase-only input event triggers popup (bubble listener would miss it!)

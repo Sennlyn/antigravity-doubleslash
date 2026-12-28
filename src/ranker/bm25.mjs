@@ -376,9 +376,9 @@ export function createRanker(
       const sourceBonus = item.source === 'workspace' ? 0.35 : 0;
       const officialTier = item.officialTier || (item.isOfficial ? 1 : 0);
       const officialBoost =
-        category === 'recommended'
-          ? officialTier === 2 ? 0.35 : officialTier === 1 ? 0.2 : 0
-          : officialTier === 2 ? 1.4 : officialTier === 1 ? 0.9 : 0;
+        officialTier >= 1
+          ? category === 'recommended' ? 0.35 : 1.4
+          : 0;
       const rulePenalty =
         category === 'recommended' && item.kind === 'rule' && !hasRuleIntent && !hasQuery ? -1.4 : 0;
       const urlCueBonus =
@@ -404,7 +404,7 @@ export function createRanker(
       if (urlCueBonus > 0 && reasons.length === 0) reasons.push('网页链接');
       if (doc.wsBonus > 0.3) reasons.push('工作区匹配');
       if (usageBonus > 0.7) reasons.push('常用');
-      if (officialTier === 2) reasons.push('官方内置');
+      if (officialTier >= 1) reasons.push('官方内置');
 
       scored.push({
         item,

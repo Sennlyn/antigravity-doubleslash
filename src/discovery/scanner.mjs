@@ -126,6 +126,116 @@ export function resolveLogoAsset(rawLogo, baseDir, { maxBytes = 48 * 1024 } = {}
   }
 }
 
+function normalizeOrigin(rawValue) {
+  let raw = '';
+  if (typeof rawValue === 'string') {
+    raw = rawValue.trim();
+  } else if (rawValue && typeof rawValue === 'object' && typeof rawValue.url === 'string') {
+    raw = rawValue.url.trim();
+  }
+  if (!raw) return { originLabel: '', originUrl: '' };
+
+  // Convert git@github.com:owner/repo.git -> https://github.com/owner/repo
+  const sshMatch = /^git@([^:/\s]+):([^/\s]+\/[^/\s#?]+?)(?:\.git)?$/i.exec(raw);
+  if (sshMatch) {
+    raw = `https://${sshMatch[1]}/${sshMatch[2]}`;
+  }
+  raw = raw.replace(/^git\+/i, '');
+
+  if (/^https:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') return { originLabel: '', originUrl: '' };
+      parsed.username = '';
+      parsed.password = '';
+      parsed.search = '';
+      parsed.hash = '';
+      const hostLower = parsed.hostname.toLowerCase();
+      if (hostLower === 'github.com' || hostLower === 'www.github.com') {
+        const segs = parsed.pathname.split('/').filter(Boolean);
+        if (segs.length >= 2) {
+          const owner = segs[0];
+          const repo = segs[1].replace(/\.git$/i, '');
+          const cleanPath = segs.length > 2
+            ? `/${owner}/${repo}/${segs.slice(2).join('/')}`
+            : `/${owner}/${repo}`;
+          return {
+            originLabel: `${owner}/${repo}`,
+            originUrl: `https://github.com${cleanPath}`,
+          };
+        }
+      }
+      const cleanUrl = parsed.toString().replace(/\/+$/, '');
+      return {
+        originLabel: hostLower.replace(/^www\./, ''),
+        originUrl: cleanUrl,
+      };
+    } catch {
+      return { originLabel: '', originUrl: '' };
+    }
+  }
+  return _normalizeOriginFallback(raw);
+}
+
+function readGitOriginUrl(dirPath) {
+  if (!dirPath) return { originLabel: '', originUrl: '' };
+  try {
+    const cfgPath = path.join(dirPath, '.git', 'config');
+    if (!fs.existsSync(cfgPath)) return { originLabel: '', originUrl: '' };
+    const stat = fs.lstatSync(cfgPath);
+    if (!stat.isFile() || stat.size > 64 * 1024) return { originLabel: '', originUrl: '' };
+    const text = fs.readFileSync(cfgPath, 'utf8');
+    const secMatch = /\[remote\s+"origin"\]([\s\S]*?)(?:\n\[|$)/i.exec(text);
+    if (!secMatch) return { originLabel: '', originUrl: '' };
+    const urlMatch = /^\s*url\s*=\s*(.+)$/m.exec(secMatch[1]);
+    if (!urlMatch) return { originLabel: '', originUrl: '' };
+    return normalizeOrigin(urlMatch[1].trim());
+  } catch {
+    return { originLabel: '', originUrl: '' };
+  }
+}
+
+function extractAuthorName(rawAuthor) {
+  if (typeof rawAuthor === 'string') return redactInlineSecrets(rawAuthor).trim().slice(0, 40);
+  if (rawAuthor && typeof rawAuthor === 'object' && typeof rawAuthor.name === 'string') {
+    return redactInlineSecrets(rawAuthor.name).trim().slice(0, 40);
+  }
+  return '';
+}
+
+function loadUserOriginOverrides({ dataDir, platform, env, homedir } = {}) {
+  const dir = dataDir || resolveUserDataDir({ platform, env, homedir });
+  const filePath = path.join(dir, 'origins.json');
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k !== 'string') continue;
+      if (typeof v === 'string') {
+        const norm = normalizeOrigin(v);
+        if (norm.originUrl || norm.originLabel) out[k] = norm;
+      } else if (v && typeof v === 'object') {
+        const norm = normalizeOrigin(v.url || '');
+        const label = typeof v.label === 'string' && v.label.trim() ? redactInlineSecrets(v.label.trim()).slice(0, 64) : norm.originLabel;
+        if (label || norm.originUrl) out[k] = { originLabel: label, originUrl: norm.originUrl };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function _normalizeOriginFallback(raw) {
+  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(raw)) {
+    const cleanSlug = raw.replace(/\.git$/i, '');
+    return { originLabel: cleanSlug, originUrl: `https://github.com/${cleanSlug}` };
+  }
+  return { originLabel: '', originUrl: '' };
+}
+
 function scanSkillsDirectory(
   skillsRoot,
   {
@@ -135,6 +245,8 @@ function scanSkillsDirectory(
     pluginDisplayName = '',
     pluginPath = '',
     pluginLogoKey = '',
+    originLabel = '',
+    originUrl = '',
     isOfficial = false,
     officialTier = 0,
     registerLogo = () => '',
@@ -181,6 +293,22 @@ function scanSkillsDirectory(
       }
     }
 
+    const skillOrigin =
+      normalizeOrigin(attributes.repository).originUrl
+        ? normalizeOrigin(attributes.repository)
+        : normalizeOrigin(attributes.homepage).originUrl
+          ? normalizeOrigin(attributes.homepage)
+          : normalizeOrigin(attributes.github).originUrl
+            ? normalizeOrigin(attributes.github)
+            : normalizeOrigin(attributes.url).originUrl
+              ? normalizeOrigin(attributes.url)
+              : normalizeOrigin(attributes.source).originUrl
+                ? normalizeOrigin(attributes.source)
+                : readGitOriginUrl(sub.path);
+    const resolvedOriginLabel =
+      skillOrigin.originLabel || originLabel || extractAuthorName(attributes.author);
+    const resolvedOriginUrl = skillOrigin.originUrl || originUrl || '';
+
     const trimmedFull = rawDesc ? rawDesc.slice(0, 1200) : '';
     results.push({
       id: `skill:${cleanName}`,
@@ -194,8 +322,10 @@ function scanSkillsDirectory(
       fullDescription: trimmedFull && trimmedFull !== summary ? trimmedFull : '',
       source, // 'builtin' | 'workspace' | 'global' | 'plugin'
       sourceLabel,
-      isOfficial: Boolean(isOfficial || officialTier > 0),
-      officialTier, // 2 = Antigravity builtin, 1 = official marketplace plugin, 0 = third-party/user
+      originLabel: resolvedOriginLabel,
+      originUrl: resolvedOriginUrl,
+      isOfficial: Boolean(isOfficial && officialTier > 0),
+      officialTier, // 1 = Antigravity built-in ONLY, 0 = all other (incl. marketplace downloads)
       pluginName,
       pluginDisplayName,
       pluginPath,
@@ -370,33 +500,30 @@ export function discoverCapabilities({
 } = {}) {
   const paths = resolveDiscoveryPaths({ homedir, workspaceDir });
   const descriptionOverrides = loadUserDescriptionOverrides({ dataDir, homedir });
+  const originOverrides = loadUserOriginOverrides({ dataDir, homedir });
   const cliPlugins = typeof queryPluginList === 'function' ? queryPluginList() : null;
 
-  // Map CLI plugin enabled states & official marketplace sources by directory basename and manifest name
+  // Map CLI plugin enabled states by directory basename and manifest name.
+  // NOTE: Marketplace/website-downloaded plugins are classified as "other" (officialTier: 0);
+  // ONLY Antigravity built-in items (~/.gemini/antigravity/builtin/) count as official.
   const cliPluginState = new Map();
-  const cliPluginSource = new Map();
-  const cliMcpServers = new Map(); // serverName -> { pluginName, pluginPath, pluginDisplayName, officialTier }
+  const cliMcpServers = new Map();
   if (Array.isArray(cliPlugins)) {
     for (const entry of cliPlugins) {
       if (!entry || typeof entry !== 'object') continue;
       const enabled = entry.enabled !== false;
       const pName = typeof entry.name === 'string' ? entry.name.trim() : '';
       const pPath = typeof entry.path === 'string' ? entry.path.trim() : '';
-      const pSource = typeof entry.source === 'string' ? entry.source.trim() : '';
       if (pName) {
         cliPluginState.set(`name:${pName}`, enabled);
-        if (pSource) cliPluginSource.set(`name:${pName}`, pSource);
       }
       if (pPath) {
         cliPluginState.set(`dir:${path.basename(pPath)}`, enabled);
-        if (pSource) cliPluginSource.set(`dir:${path.basename(pPath)}`, pSource);
       }
-      const entryOfficialTier = pSource === 'antigravity-plugins-official' ? 1 : 0;
       if (enabled && Array.isArray(entry.mcpServers)) {
         for (const serverName of entry.mcpServers) {
           if (typeof serverName === 'string' && serverName.trim()) {
             const key = serverName.trim();
-            // Prefer non-generic server key; namespace if collided (e.g. two plugins declaring "host")
             const mapKey = cliMcpServers.has(key) && pName ? `${pName}_${key}` : key;
             cliMcpServers.set(mapKey, {
               rawServerName: key,
@@ -404,7 +531,7 @@ export function discoverCapabilities({
               pluginPath: pPath,
               pluginDisplayName: pName,
               pluginMcpCount: entry.mcpServers.length,
-              officialTier: entryOfficialTier,
+              officialTier: 0,
             });
           }
         }
@@ -426,13 +553,11 @@ export function discoverCapabilities({
     if (skillCount > 0) parts.push(`${skillCount} Skill`);
     if (mcpCount > 0) parts.push(`${mcpCount} MCP`);
     const prefix =
-      officialTier === 2
+      officialTier >= 1
         ? '官方内置'
-        : officialTier === 1
-          ? '官方插件'
-          : scope === 'workspace'
-            ? '工作区插件'
-            : '插件';
+        : scope === 'workspace'
+          ? '工作区'
+          : '其他';
     return parts.length > 0 ? `${prefix} · ${parts.join(' · ')}` : prefix;
   };
 
@@ -454,6 +579,8 @@ export function discoverCapabilities({
         existing.officialTier = info.officialTier;
         existing.isOfficial = true;
       }
+      if (!existing.originLabel && info.originLabel) existing.originLabel = info.originLabel;
+      if (!existing.originUrl && info.originUrl) existing.originUrl = info.originUrl;
       if (!existing.pluginPath && info.pluginPath) {
         existing.pluginPath = info.pluginPath;
         existing.pluginDisplayName = info.pluginDisplayName || info.pluginName || existing.pluginDisplayName;
@@ -507,17 +634,22 @@ export function discoverCapabilities({
       }
       if (!enabled) continue;
 
-      const cliSource =
-        cliPluginSource.get(`dir:${pDir.name}`) ||
-        cliPluginSource.get(`name:${pluginName}`) ||
-        (typeof manifest.source === 'string' ? manifest.source.trim() : '');
-      const officialTier =
-        scope === 'builtin'
-          ? 2
-          : cliSource === 'antigravity-plugins-official'
-            ? 1
-            : 0;
+      // ONLY Antigravity built-in directory items count as official (tier 1).
+      // Marketplace/website downloads are classified as "other" (tier 0).
+      const officialTier = scope === 'builtin' ? 1 : 0;
       const isOfficial = officialTier > 0;
+
+      const repoOrigin = normalizeOrigin(manifest.repository);
+      const homeOrigin = normalizeOrigin(manifest.homepage);
+      const urlOrigin = normalizeOrigin(manifest.url);
+      const gitOrigin = readGitOriginUrl(pDir.path);
+      const pickedOrigin =
+        repoOrigin.originUrl ? repoOrigin
+          : homeOrigin.originUrl ? homeOrigin
+            : urlOrigin.originUrl ? urlOrigin
+              : gitOrigin;
+      const pluginOriginLabel = pickedOrigin.originLabel || extractAuthorName(manifest.author);
+      const pluginOriginUrl = pickedOrigin.originUrl || '';
 
       const resolvedPluginLogo =
         typeof manifest.logo === 'string' ? resolveLogoAsset(manifest.logo, pDir.path) : '';
@@ -526,13 +658,11 @@ export function discoverCapabilities({
         : '';
 
       const sourceLabel =
-        officialTier === 2
+        officialTier >= 1
           ? `官方内置 · ${pluginDisplayName}`
-          : officialTier === 1
-            ? `官方 · ${pluginDisplayName}`
-            : scope === 'workspace'
-              ? `工作区插件 · ${pluginDisplayName}`
-              : `插件 · ${pluginDisplayName}`;
+          : scope === 'workspace'
+            ? `工作区 · ${pluginDisplayName}`
+            : `其他 · ${pluginDisplayName}`;
 
       const pluginSkills = scanSkillsDirectory(path.join(pDir.path, 'skills'), {
         source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
@@ -541,6 +671,8 @@ export function discoverCapabilities({
         pluginDisplayName,
         pluginPath,
         pluginLogoKey,
+        originLabel: pluginOriginLabel,
+        originUrl: pluginOriginUrl,
         isOfficial,
         officialTier,
         registerLogo,
@@ -562,6 +694,8 @@ export function discoverCapabilities({
             description: srv.description || pluginDesc,
             source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
             sourceLabel,
+            originLabel: pluginOriginLabel,
+            originUrl: pluginOriginUrl,
             pluginName,
             pluginDisplayName,
             pluginPath,
@@ -586,6 +720,8 @@ export function discoverCapabilities({
         fullDescription: '',
         source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
         sourceLabel: formatPluginSourceLabel(scope, pluginSkills.length, servers.length, officialTier),
+        originLabel: pluginOriginLabel,
+        originUrl: pluginOriginUrl,
         isOfficial,
         officialTier,
         pluginName,
@@ -606,14 +742,14 @@ export function discoverCapabilities({
     }
   };
 
-  // 0. Antigravity official built-in skills & plugins (highest official priority)
+  // 0. Antigravity official built-in skills & plugins (the ONLY official tier)
   for (const builtinSkillDir of paths.builtinSkillDirs || []) {
     rawSkills.push(
       ...scanSkillsDirectory(builtinSkillDir, {
         source: 'builtin',
         sourceLabel: '官方内置',
         isOfficial: true,
-        officialTier: 2,
+        officialTier: 1,
         registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
@@ -647,7 +783,7 @@ export function discoverCapabilities({
     rawSkills.push(
       ...scanSkillsDirectory(globalSkillDir, {
         source: 'global',
-        sourceLabel: '全局',
+        sourceLabel: '其他',
         registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
@@ -686,7 +822,9 @@ export function discoverCapabilities({
         name: srv.name,
         description: srv.description || ownerPlugin?.description || '',
         source: ownerPlugin ? ownerPlugin.source : 'global',
-        sourceLabel: ownerPlugin ? ownerPlugin.sourceLabel : '全局配置',
+        sourceLabel: ownerPlugin ? ownerPlugin.sourceLabel : '其他',
+        originLabel: ownerPlugin?.originLabel || '',
+        originUrl: ownerPlugin?.originUrl || '',
         pluginName: ownerPlugin?.pluginName || '',
         pluginDisplayName: ownerPlugin?.pluginDisplayName || '',
         pluginPath: ownerPlugin?.pluginPath || '',
@@ -751,13 +889,13 @@ export function discoverCapabilities({
 
   // 7. Custom Agents (builtin / global / workspace)
   for (const ad of paths.builtinAgentDirs || []) {
-    rawAgents.push(...scanAgentsDirectory(ad, { source: 'builtin', sourceLabel: '官方内置', isOfficial: true, officialTier: 2, homedir }));
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'builtin', sourceLabel: '官方内置', isOfficial: true, officialTier: 1, homedir }));
   }
   for (const ad of paths.globalAgentDirs || []) {
-    rawAgents.push(...scanAgentsDirectory(ad, { source: 'global', sourceLabel: '全局 Agent', homedir }));
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'global', sourceLabel: '其他', homedir }));
   }
   for (const ad of paths.workspaceAgentDirs || []) {
-    rawAgents.push(...scanAgentsDirectory(ad, { source: 'workspace', sourceLabel: '工作区 Agent', homedir }));
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'workspace', sourceLabel: '工作区', homedir }));
   }
   const agentMap = new Map();
   for (const ag of rawAgents) {
@@ -765,26 +903,37 @@ export function discoverCapabilities({
   }
   const agents = [...agentMap.values()];
 
-  // Apply optional user-local official descriptions override to skills, plugins & rules
+  // Apply optional user-local description & origin overrides to skills, plugins, rules & agents
+  const applyOriginOverride = (item) => {
+    const ov = originOverrides[item.id] || (item.pluginName ? originOverrides[`plugin:${item.pluginName}`] : null);
+    if (ov) {
+      if (ov.originLabel) item.originLabel = ov.originLabel;
+      if (ov.originUrl) item.originUrl = ov.originUrl;
+    }
+  };
   for (const s of skills) {
     if (descriptionOverrides[s.id]) {
       s.description = descriptionOverrides[s.id];
     }
+    applyOriginOverride(s);
   }
   for (const p of plugins) {
     if (descriptionOverrides[p.id]) {
       p.description = descriptionOverrides[p.id];
     }
+    applyOriginOverride(p);
   }
   for (const r of rawRules) {
     if (descriptionOverrides[r.id]) {
       r.description = descriptionOverrides[r.id];
     }
+    applyOriginOverride(r);
   }
   for (const a of agents) {
     if (descriptionOverrides[a.id]) {
       a.description = descriptionOverrides[a.id];
     }
+    applyOriginOverride(a);
   }
 
   const mcps = [];
@@ -819,6 +968,10 @@ export function discoverCapabilities({
       .join(' ');
 
     const cleanSummary = extractConciseSummary(summary, '', 1200);
+    const mcpOv =
+      originOverrides[`mcp:${serverName}`] ||
+      (namespacedKey ? originOverrides[`mcp:${namespacedKey}`] : null) ||
+      (entry.pluginName ? originOverrides[`plugin:${entry.pluginName}`] : null);
     mcps.push({
       id: `mcp:${serverName}`,
       kind: 'mcp',
@@ -829,7 +982,9 @@ export function discoverCapabilities({
       source: entry.source === 'metadata' ? 'global' : entry.source,
       sourceLabel:
         tools.length > 0 ? `${entry.sourceLabel} · ${tools.length} 工具` : entry.sourceLabel,
-      isOfficial: Boolean(entry.isOfficial || (entry.officialTier || 0) > 0),
+      originLabel: mcpOv?.originLabel || entry.originLabel || '',
+      originUrl: mcpOv?.originUrl || entry.originUrl || '',
+      isOfficial: Boolean(entry.isOfficial && (entry.officialTier || 0) > 0),
       officialTier: entry.officialTier || 0,
       pluginName: entry.pluginName || '',
       pluginDisplayName: entry.pluginDisplayName || '',

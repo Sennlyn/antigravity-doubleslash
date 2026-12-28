@@ -2,6 +2,14 @@
 
 All notable changes to **DoubleSlash (`antigravity-doubleslash`)** are documented in this file.
 
+## [0.9.5] - 2026-12-29
+
+- **Apple Native Monochrome UI**: Removed rainbow category color washes (blue/orange/purple row tints, icon halos, and chips). Standardized light porcelain and dark graphite surfaces to neutral monochrome hierarchy with system blue reserved strictly for checked checkboxes and the primary insert button.
+- **Curated & Grouped `Recommended` Tab**: Grouped items under clean section headers (`Plugins` / `Skills` / `MCP Servers` / `Agents` / `Rules`). AI mode now displays only AI picks (`1–6` items with inline reasons) plus a collapsed local-expansion link; Local mode caps the default shortlist at `<= 9` items (`<= 3` per kind) and drops noisy `文本匹配` tags.
+- **Left-Aligned Source Column & Strict Built-in Classification**: Left-aligned the Source column header and cells with room for GitHub repo attribution (`owner/repo`). Redefined official classification strictly to Antigravity built-ins (`~/.gemini/antigravity/builtin/`, `officialTier: 1`); marketplace/website downloads are classified as `其他` (`officialTier: 0`). Added dynamic origin extraction from `plugin.json` (`repository`/`homepage`/`url`), `SKILL.md` frontmatter, `.git/config`, and user-local `origins.json`, displayed in both the row subtitle and hover popover (`出处：https://...`).
+- **Keyboard Navigation Change**: Replaced `Tab` / `Shift+Tab` category cycling with `←` / `→` arrow keys so `Tab` is no longer intercepted.
+- **AI Cache Fix**: Included `customHint` and `maxItems` in `hashDraftContext` so Settings updates take effect immediately.
+
 ## [0.9.4] - 2026-12-28 (`0bf2cb9`)
 
 - **Native macOS Menu Bar App (`apps/macos/`)**: SwiftUI + AppKit (`arm64`, macOS 13.0+), Ad-hoc signed, bundling the zero-dependency Node engine (~`2.4 MB` `.app`, ~`1.0 MB` `.dmg`). Includes `SMAppService` launch at login, grouped Settings (`通用` / `AI 推荐` / `连接与插入` / `诊断` / `关于`), `LSMultipleInstancesProhibited` + POSIX `flock` single-instance lock, and `--exit-on-stdin-eof` daemon lifecycle cleanup.

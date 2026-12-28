@@ -28,7 +28,7 @@ import { DEFAULT_MCP_TEMPLATE } from '../config.mjs';
 
 export const HOST_ELEMENT_ID = 'agy-slash-multi-picker-host';
 export const GLOBAL_NAMESPACE = '__agySlashMultiPicker';
-export const RUNTIME_VERSION = '0.9.4';
+export const RUNTIME_VERSION = '0.9.5';
 
 /**
  * Self-contained runtime factory executed inside the renderer window (or a simulated window in tests).
@@ -883,6 +883,7 @@ export function runtimeFactory(deps, initialPayload) {
     aiLatencyMs: 0,
     aiError: '',
     activeDraftKey: '',
+    showMoreLocal: false,
     translationState: initialPayload?.config?.translationState || 'idle',
     activeIndex: 0,
     selectedMap: new Map(), // id -> item
@@ -917,6 +918,9 @@ export function runtimeFactory(deps, initialPayload) {
       }
 
       const key = buildDraftKey(draftContext);
+      if (state.activeDraftKey !== key) {
+        state.showMoreLocal = false;
+      }
       state.activeDraftKey = key;
 
       if (aiClientCache.has(key)) {
@@ -1114,7 +1118,7 @@ export function runtimeFactory(deps, initialPayload) {
       <div class="hints">
         <span class="hint"><kbd>↑</kbd><kbd>↓</kbd>移动</span>
         <span class="hint"><kbd>Space</kbd>勾选</span>
-        <span class="hint"><kbd>Tab</kbd>分类</span>
+        <span class="hint"><kbd>←</kbd><kbd>→</kbd>分类</span>
         <span class="hint"><kbd>Esc</kbd>关闭</span>
       </div>
       <span class="footer-right">单击多选 · 双击直接插入</span>
@@ -1125,7 +1129,7 @@ export function runtimeFactory(deps, initialPayload) {
   popover.className = 'desc-popover';
   popover.setAttribute('role', 'tooltip');
   popover.hidden = true;
-  popover.innerHTML = '<div class="popover-head"><span class="popover-title"></span><span class="popover-meta"></span></div><div class="popover-reason" hidden></div><div class="popover-body"></div>';
+  popover.innerHTML = '<div class="popover-head"><span class="popover-title"></span><span class="popover-meta"></span></div><div class="popover-reason" hidden></div><div class="popover-body"></div><div class="popover-origin" hidden></div>';
 
   shadow.append(styleEl, surface, popover);
 
@@ -1134,6 +1138,7 @@ export function runtimeFactory(deps, initialPayload) {
     meta: popover.querySelector('.popover-meta'),
     reason: popover.querySelector('.popover-reason'),
     body: popover.querySelector('.popover-body'),
+    origin: popover.querySelector('.popover-origin'),
   };
   let hoverPopoverTimer = null;
   let hoveredDescEl = null;
@@ -1160,7 +1165,8 @@ export function runtimeFactory(deps, initialPayload) {
         state.langMode === 'zh' && item.zhDescription
           ? item.zhDescription
           : item.description || '';
-      if (!fullText && !reasonText) return;
+      const originText = item.originUrl || item.originLabel || '';
+      if (!fullText && !reasonText && !originText) return;
 
       popover.dataset.theme = surface.dataset.theme || 'dark';
       if (popoverRefs.title) popoverRefs.title.textContent = item.displayName || item.name || '';
@@ -1170,6 +1176,10 @@ export function runtimeFactory(deps, initialPayload) {
         popoverRefs.reason.hidden = !reasonText;
       }
       if (popoverRefs.body) popoverRefs.body.textContent = fullText;
+      if (popoverRefs.origin) {
+        popoverRefs.origin.textContent = originText ? `出处：${originText}` : '';
+        popoverRefs.origin.hidden = !originText;
+      }
 
       popover.hidden = false;
       const rect = cellEl.getBoundingClientRect();
@@ -1418,11 +1428,9 @@ export function runtimeFactory(deps, initialPayload) {
       domRefs.contextBadge.hidden = true;
     } else if (cleanedDraft) {
       domRefs.queryText.textContent =
-        state.recommendMode === 'ai' && state.aiSummary ? state.aiSummary : '筛选能力';
+        state.recommendMode === 'ai' && state.aiSummary ? state.aiSummary : '推荐能力';
       domRefs.queryText.classList.add('is-placeholder');
-      domRefs.contextBadge.hidden = false;
-      domRefs.contextBadge.textContent =
-        state.recommendMode === 'ai' && state.aiPicksMap.size > 0 ? 'AI 推荐' : '草稿推荐';
+      domRefs.contextBadge.hidden = true;
     } else {
       domRefs.queryText.textContent = '输入关键词筛选';
       domRefs.queryText.classList.add('is-placeholder');
@@ -1440,7 +1448,7 @@ export function runtimeFactory(deps, initialPayload) {
           domRefs.aiStatus.hidden = false;
           domRefs.aiStatus.dataset.state = 'ready';
           const sec = state.aiLatencyMs > 0 ? ` ${(state.aiLatencyMs / 1000).toFixed(1)}s` : '';
-          domRefs.aiStatus.textContent = `AI${sec}`;
+          domRefs.aiStatus.textContent = `AI 精选${sec}`;
         } else if (state.aiState === 'unconfigured') {
           domRefs.aiStatus.hidden = false;
           domRefs.aiStatus.dataset.state = 'warn';
@@ -1475,8 +1483,63 @@ export function runtimeFactory(deps, initialPayload) {
       btn.setAttribute('aria-pressed', btn.dataset.mode === state.recommendMode ? 'true' : 'false');
     }
 
-    // Compute exact counts per category
+    // Helper: group entries cleanly in Plugins / Skills / MCP Servers / Agents / Rules order
+    const GROUP_ORDER = ['plugin', 'skill', 'mcp', 'agent', 'rule'];
+    const GROUP_META = {
+      plugin: { label: 'Plugins', sub: '插件' },
+      skill: { label: 'Skills', sub: '技能' },
+      mcp: { label: 'MCP Servers', sub: 'MCP 服务' },
+      agent: { label: 'Agents', sub: '智能体' },
+      rule: { label: 'Rules', sub: '规则' },
+    };
+
+    function pickLocalShortlist(entries, maxTotal = 9, maxPerKind = 3) {
+      const counts = new Map();
+      const kept = [];
+      for (const entry of entries) {
+        if (kept.length >= maxTotal) break;
+        const k = entry.item.kind || 'skill';
+        const c = counts.get(k) || 0;
+        if (c >= maxPerKind) continue;
+        counts.set(k, c + 1);
+        kept.push(entry);
+      }
+      return kept;
+    }
+
+    function buildGroupedSections(entries, { sortByAi = false } = {}) {
+      const buckets = new Map();
+      for (const entry of entries) {
+        const k = GROUP_ORDER.includes(entry.item.kind) ? entry.item.kind : 'skill';
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(entry);
+      }
+      const sections = [];
+      for (const k of GROUP_ORDER) {
+        const list = buckets.get(k);
+        if (!list || list.length === 0) continue;
+        if (sortByAi) {
+          list.sort((a, b) => (b.aiScore || 0) - (a.aiScore || 0));
+        }
+        sections.push({
+          key: k,
+          label: GROUP_META[k].label,
+          sub: GROUP_META[k].sub,
+          items: list,
+        });
+      }
+      return sections;
+    }
+
+    // Compute counts & active tab display sections
     const countLimit = Math.max(500, (state.payload.items || []).length + 1);
+    const aiReady =
+      !query &&
+      state.recommendMode === 'ai' &&
+      state.aiPicksMap.size > 0;
+    let displaySections = [];
+    let expandFooter = null; // { label, action }
+
     for (const cat of CATEGORIES) {
       const catResults = state.ranker.rank({
         draftText: draftContext,
@@ -1486,15 +1549,10 @@ export function runtimeFactory(deps, initialPayload) {
         usageOverride: state.payload.usageMap,
         limit: countLimit,
       });
-      if (cat === state.category) {
-        let ordered = catResults;
-        // Overlay AI rankings smoothly on top of local results in `推荐` tab when no explicit //query is typed
-        if (
-          cat === 'recommended' &&
-          !query &&
-          state.recommendMode === 'ai' &&
-          state.aiPicksMap.size > 0
-        ) {
+
+      let tabBadgeCount = catResults.length;
+      if (cat === 'recommended') {
+        if (aiReady) {
           const picked = [];
           const rest = [];
           for (const entry of catResults) {
@@ -1510,14 +1568,81 @@ export function runtimeFactory(deps, initialPayload) {
               rest.push(entry);
             }
           }
-          picked.sort((a, b) => (b.aiScore || 0) - (a.aiScore || 0));
-          ordered = [...picked, ...rest];
+          tabBadgeCount = picked.length;
+          if (state.category === 'recommended') {
+            const aiSections = buildGroupedSections(picked, { sortByAi: true });
+            const extraLocal = pickLocalShortlist(rest, 8, 3);
+            if (state.showMoreLocal && extraLocal.length > 0) {
+              const localSections = buildGroupedSections(extraLocal).map((s) => ({
+                ...s,
+                key: `local-${s.key}`,
+                sub: `${s.sub} · 本地补充`,
+              }));
+              displaySections = [...aiSections, ...localSections];
+              expandFooter = { label: '收起本地补充', action: 'toggle-more-local' };
+            } else {
+              displaySections = aiSections;
+              if (extraLocal.length > 0) {
+                expandFooter = {
+                  label: `展开更多本地候选 (${extraLocal.length})`,
+                  action: 'toggle-more-local',
+                };
+              }
+            }
+          }
+        } else if (!query) {
+          const shortlist = pickLocalShortlist(catResults, 9, 3);
+          tabBadgeCount = shortlist.length;
+          if (state.category === 'recommended') {
+            if (state.showMoreLocal) {
+              displaySections = buildGroupedSections(catResults.slice(0, 30));
+              if (catResults.length > shortlist.length) {
+                expandFooter = { label: '仅显示精选推荐', action: 'toggle-more-local' };
+              }
+            } else {
+              displaySections = buildGroupedSections(shortlist);
+              if (catResults.length > shortlist.length) {
+                expandFooter = {
+                  label: `展开更多本地匹配 (前 ${Math.min(30, catResults.length)} 项)`,
+                  action: 'toggle-more-local',
+                };
+              }
+            }
+          }
+        } else {
+          // Explicit //query search inside Recommended: still grouped, capped at 30
+          const limited = catResults.slice(0, 30);
+          tabBadgeCount = catResults.length;
+          if (state.category === 'recommended') {
+            displaySections = buildGroupedSections(limited);
+          }
         }
-        state.visibleResults = ordered.slice(0, 40);
+      } else if (cat === state.category) {
+        const limited = catResults.slice(0, 40);
+        if (cat === 'skill_rule') {
+          const hasSkill = limited.some((e) => e.item.kind === 'skill');
+          const hasRule = limited.some((e) => e.item.kind === 'rule');
+          displaySections =
+            hasSkill && hasRule
+              ? buildGroupedSections(limited)
+              : [{ key: 'flat', label: '', sub: '', items: limited }];
+        } else {
+          displaySections = [{ key: 'flat', label: '', sub: '', items: limited }];
+        }
       }
+
       const countEl = surface.querySelector(`[data-count="${cat}"]`);
-      if (countEl) countEl.textContent = String(catResults.length);
+      if (countEl) countEl.textContent = String(tabBadgeCount);
     }
+
+    // Flatten rendered sections so keyboard navigation indices match DOM 1:1
+    const flattened = [];
+    for (const sec of displaySections) {
+      for (const entry of sec.items) {
+        flattened.push(entry);
+      }
+    }
+    state.visibleResults = flattened;
 
     for (const btn of domRefs.tabBtns) {
       const selected = btn.dataset.tab === state.category;
@@ -1528,11 +1653,116 @@ export function runtimeFactory(deps, initialPayload) {
       state.activeIndex = Math.max(0, state.visibleResults.length - 1);
     }
 
-    // Multi-column candidate rows
+    // Helper: filter noisy generic tags ("文本匹配", "高频使用", "官方内置") while keeping useful semantic hints
+    function pickSubTag(entry) {
+      if (entry.aiPick) return { text: 'AI', isAi: true };
+      if (state.category === 'recommended' && Array.isArray(entry.reasons) && entry.reasons.length > 0) {
+        const r = String(entry.reasons[0] || '');
+        if (/^意图[:：]/.test(r)) return { text: r.replace(/^意图[:：]\s*/, ''), isAi: false };
+      }
+      return null;
+    }
+
+    function renderRowHtml(entry, idx) {
+      const { item } = entry;
+      const isChecked = state.selectedMap.has(item.id);
+      const isActive = idx === state.activeIndex;
+      const isSkill = item.kind === 'skill';
+      const isPlugin = item.kind === 'plugin';
+      const isRule = item.kind === 'rule';
+      const isAgent = item.kind === 'agent';
+      const isPluginBackedMcp = item.kind === 'mcp' && Boolean(item.pluginPath);
+      const badgeTone = isPlugin || isPluginBackedMcp
+        ? 'plugin'
+        : isRule
+          ? 'rule'
+          : isAgent
+            ? 'agent'
+            : item.kind;
+      const iconSvg = isSkill
+        ? SVG_ICONS.skill
+        : isRule
+          ? SVG_ICONS.rule
+          : isAgent
+            ? SVG_ICONS.agent
+            : isPlugin || isPluginBackedMcp
+              ? SVG_ICONS.plugin
+              : SVG_ICONS.mcp;
+      const logoUrl = resolveItemLogoUrl(item);
+      const iconHtml = logoUrl
+        ? `<span class="kind-icon has-logo" data-fallback-kind="${escapeHtml(badgeTone)}"><img src="${escapeHtml(logoUrl)}" alt="" referrerpolicy="no-referrer" decoding="async" /></span>`
+        : `<span class="kind-icon">${iconSvg}</span>`;
+      const kindLabel = isSkill
+        ? 'Skill'
+        : isRule
+          ? 'Rule'
+          : isAgent
+            ? 'Agent'
+            : isPlugin
+              ? 'Plugin'
+              : isPluginBackedMcp
+                ? 'Plugin MCP'
+                : 'MCP';
+      const isAiPick = Boolean(entry.aiPick);
+      const subTag = pickSubTag(entry);
+      const descText =
+        state.langMode === 'zh' && item.zhDescription
+          ? item.zhDescription
+          : item.description || '';
+      const src = splitSourceParts(item.sourceLabel);
+
+      const officialTag =
+        item.officialTier >= 1 || item.isOfficial
+          ? 'builtin'
+          : '';
+      const sourceSubText = item.originLabel || src.sub || '';
+      const sourceTitle = item.originUrl
+        ? `${item.sourceLabel || ''} · ${item.originUrl}`
+        : item.sourceLabel || '';
+
+      const descInnerHtml =
+        isAiPick && entry.aiReason
+          ? `<span class="ai-reason-inline">${escapeHtml(entry.aiReason)}</span><span class="desc-sep"> · </span>${highlightName(descText, query)}`
+          : highlightName(descText, query);
+
+      return `
+        <li class="row"
+            role="option"
+            data-idx="${idx}"
+            data-id="${escapeHtml(item.id)}"
+            data-kind="${escapeHtml(item.kind)}"
+            data-badge-tone="${escapeHtml(badgeTone)}"
+            data-official="${officialTag}"
+            data-ai="${isAiPick ? 'true' : 'false'}"
+            data-active="${isActive ? 'true' : 'false'}"
+            data-checked="${isChecked ? 'true' : 'false'}"
+            aria-selected="${isChecked ? 'true' : 'false'}">
+          <button type="button" class="check-hit" data-action="toggle" data-idx="${idx}" tabindex="-1" aria-label="勾选 ${escapeHtml(item.name)}">
+            <span class="check" aria-hidden="true">${SVG_ICONS.check}</span>
+          </button>
+          <div class="cell-name">
+            ${iconHtml}
+            <div class="name-stack">
+              <span class="item-name" title="${escapeHtml(item.name)}">${highlightName(item.name, query)}</span>
+              <span class="item-kind-sub">${kindLabel}${subTag ? `<span class="reason-tag${subTag.isAi ? ' is-ai' : ''}">${escapeHtml(subTag.text)}</span>` : ''}</span>
+            </div>
+          </div>
+          <div class="cell-desc" data-idx="${idx}">
+            <span class="desc-clamp">${descInnerHtml}<span class="cell-desc-mobile-source">${escapeHtml(src.main)}</span></span>
+          </div>
+          <div class="cell-source">
+            <span class="source-pill" data-official="${officialTag}" title="${escapeHtml(sourceTitle)}">${escapeHtml(src.main)}</span>
+            ${sourceSubText ? `<span class="source-sub" title="${escapeHtml(item.originUrl || sourceSubText)}">${escapeHtml(sourceSubText)}</span>` : ''}
+          </div>
+        </li>
+      `;
+    }
+
+    // Multi-column candidate rows (with clean monochrome section headers)
     if (state.visibleResults.length === 0) {
       const label = CATEGORY_LABELS[state.category] || '能力';
       const emptyHint = query
-        ? '按 Tab 切换其他分类，或删减关键词重试'
+        ? '按 ←/→ 切换其他分类，或删减关键词重试'
         : state.category === 'agent'
           ? '可将自定义 Agent (.md/.json) 放入 ~/.gemini/config/agents/ 或 .agents/agents/'
           : '请确认 ~/.gemini/config 下已配置对应内容';
@@ -1543,99 +1773,32 @@ export function runtimeFactory(deps, initialPayload) {
         </li>
       `;
     } else {
-      domRefs.list.innerHTML = state.visibleResults
-        .map((entry, idx) => {
-          const { item } = entry;
-          const isChecked = state.selectedMap.has(item.id);
-          const isActive = idx === state.activeIndex;
-          const isSkill = item.kind === 'skill';
-          const isPlugin = item.kind === 'plugin';
-          const isRule = item.kind === 'rule';
-          const isAgent = item.kind === 'agent';
-          const isPluginBackedMcp = item.kind === 'mcp' && Boolean(item.pluginPath);
-          const badgeTone = isPlugin || isPluginBackedMcp
-            ? 'plugin'
-            : isRule
-              ? 'rule'
-              : isAgent
-                ? 'agent'
-                : item.kind;
-          const iconSvg = isSkill
-            ? SVG_ICONS.skill
-            : isRule
-              ? SVG_ICONS.rule
-              : isAgent
-                ? SVG_ICONS.agent
-                : isPlugin || isPluginBackedMcp
-                  ? SVG_ICONS.plugin
-                  : SVG_ICONS.mcp;
-          const logoUrl = resolveItemLogoUrl(item);
-          const iconHtml = logoUrl
-            ? `<span class="kind-icon has-logo" data-fallback-kind="${escapeHtml(badgeTone)}"><img src="${escapeHtml(logoUrl)}" alt="" referrerpolicy="no-referrer" decoding="async" /></span>`
-            : `<span class="kind-icon">${iconSvg}</span>`;
-          const kindLabel = isSkill
-            ? 'Skill'
-            : isRule
-              ? 'Rule'
-              : isAgent
-                ? 'Agent'
-                : isPlugin
-                  ? 'Plugin'
-                  : isPluginBackedMcp
-                    ? 'Plugin MCP'
-                    : 'MCP';
-          const isAiPick = Boolean(entry.aiPick);
-          const subReason = isAiPick
-            ? 'AI'
-            : state.category === 'recommended' && Array.isArray(entry.reasons) && entry.reasons.length > 0
-              ? entry.reasons[0]
-              : '';
-          const descText =
-            state.langMode === 'zh' && item.zhDescription
-              ? item.zhDescription
-              : item.description || '';
-          const src = splitSourceParts(item.sourceLabel);
-
-          const officialTag =
-            item.officialTier === 2
-              ? 'builtin'
-              : item.officialTier === 1 || item.isOfficial
-                ? 'official'
-                : '';
-
-          return `
-            <li class="row"
-                role="option"
-                data-idx="${idx}"
-                data-id="${escapeHtml(item.id)}"
-                data-kind="${escapeHtml(item.kind)}"
-                data-badge-tone="${escapeHtml(badgeTone)}"
-                data-official="${officialTag}"
-                data-ai="${isAiPick ? 'true' : 'false'}"
-                data-active="${isActive ? 'true' : 'false'}"
-                data-checked="${isChecked ? 'true' : 'false'}"
-                aria-selected="${isChecked ? 'true' : 'false'}">
-              <button type="button" class="check-hit" data-action="toggle" data-idx="${idx}" tabindex="-1" aria-label="勾选 ${escapeHtml(item.name)}">
-                <span class="check" aria-hidden="true">${SVG_ICONS.check}</span>
-              </button>
-              <div class="cell-name">
-                ${iconHtml}
-                <div class="name-stack">
-                  <span class="item-name" title="${escapeHtml(item.name)}">${highlightName(item.name, query)}</span>
-                  <span class="item-kind-sub">${kindLabel}${subReason ? `<span class="reason-tag${isAiPick ? ' is-ai' : ''}">${escapeHtml(subReason)}</span>` : ''}</span>
-                </div>
-              </div>
-              <div class="cell-desc" data-idx="${idx}">
-                <span class="desc-clamp">${highlightName(descText, query)}<span class="cell-desc-mobile-source">${escapeHtml(src.main)}</span></span>
-              </div>
-              <div class="cell-source">
-                <span class="source-pill" data-official="${officialTag}" title="${escapeHtml(item.sourceLabel || '')}">${escapeHtml(src.main)}</span>
-                ${src.sub ? `<span class="source-sub">${escapeHtml(src.sub)}</span>` : ''}
-              </div>
+      let runningIdx = 0;
+      const htmlParts = [];
+      let renderedGroups = 0;
+      for (const sec of displaySections) {
+        if (sec.label) {
+          htmlParts.push(`
+            <li class="group-header${renderedGroups > 0 ? ' is-spaced' : ''}" role="presentation">
+              <span class="group-header-label">${escapeHtml(sec.label)}${sec.sub ? `<span class="group-header-sub">${escapeHtml(sec.sub)}</span>` : ''}</span>
+              <span class="group-header-count">${sec.items.length}</span>
             </li>
-          `;
-        })
-        .join('');
+          `);
+          renderedGroups += 1;
+        }
+        for (const entry of sec.items) {
+          htmlParts.push(renderRowHtml(entry, runningIdx));
+          runningIdx += 1;
+        }
+      }
+      if (expandFooter) {
+        htmlParts.push(`
+          <li class="expand-row" role="presentation">
+            <button type="button" class="expand-btn" data-action="${escapeHtml(expandFooter.action)}">${escapeHtml(expandFooter.label)}</button>
+          </li>
+        `);
+      }
+      domRefs.list.innerHTML = htmlParts.join('');
 
       const activeRow = domRefs.list.querySelector('.row[data-active="true"]');
       if (activeRow && typeof activeRow.scrollIntoView === 'function') {
@@ -1690,6 +1853,7 @@ export function runtimeFactory(deps, initialPayload) {
     if (!wasOpen) {
       state.activeIndex = 0;
       state.category = 'recommended';
+      state.showMoreLocal = false;
       state.selectedMap.clear();
       // Prevents AgentInputBox's capture-phase document pointerdown guard from blurring editor on click
       host.setAttribute('data-select-popup', '');
@@ -1717,6 +1881,7 @@ export function runtimeFactory(deps, initialPayload) {
     }
     state.isOpen = false;
     state.activeTrigger = null;
+    state.showMoreLocal = false;
     state.selectedMap.clear();
     surface.dataset.open = 'false';
     surface.hidden = true;
@@ -1916,6 +2081,8 @@ export function runtimeFactory(deps, initialPayload) {
         if (modeBtn && modeBtn.dataset.mode) {
           const nextMode = modeBtn.dataset.mode === 'ai' ? 'ai' : 'local';
           state.recommendMode = nextMode;
+          state.showMoreLocal = false;
+          state.activeIndex = 0;
           lastAiSentKey = '';
           if (nextMode === 'local') {
             clearTimeout(aiReqTimer);
@@ -1956,6 +2123,13 @@ export function runtimeFactory(deps, initialPayload) {
         const removeChip = target.closest('[data-remove-id]');
         if (removeChip) {
           state.selectedMap.delete(removeChip.getAttribute('data-remove-id'));
+          renderUI();
+          return;
+        }
+
+        if (target.closest('[data-action="toggle-more-local"]')) {
+          state.showMoreLocal = !state.showMoreLocal;
+          state.activeIndex = 0;
           renderUI();
           return;
         }
@@ -2062,11 +2236,11 @@ export function runtimeFactory(deps, initialPayload) {
           return;
         }
 
-        if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
           e.preventDefault();
           e.stopImmediatePropagation();
           const curIdx = CATEGORIES.indexOf(state.category);
-          const delta = e.shiftKey ? -1 : 1;
+          const delta = e.key === 'ArrowLeft' ? -1 : 1;
           state.category = CATEGORIES[(curIdx + delta + CATEGORIES.length) % CATEGORIES.length];
           state.activeIndex = 0;
           renderUI();
@@ -2109,7 +2283,7 @@ export function runtimeFactory(deps, initialPayload) {
   const NON_TRIGGER_KEYUPS = new Set([
     'Shift', 'Control', 'Alt', 'Meta', 'CapsLock',
     'Enter', 'Escape', 'Tab',
-    'ArrowUp', 'ArrowDown',
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   ]);
 
   doc.addEventListener(

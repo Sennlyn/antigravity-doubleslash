@@ -159,24 +159,24 @@ test('Ranker incorporates usage frequency and workspace signals', () => {
   assert.ok(topTwoNames.includes('ts-type-migration'));
 });
 
-test('Ranker places built-in and official items first inside each category tab when browsing', () => {
+test('Ranker places Antigravity built-in items first inside each category tab when browsing', () => {
   const ranker = createRanker([
-    { id: 'plugin:aaa-third', kind: 'plugin', name: 'aaa-third', description: 'Third party plugin', slashInsertable: true, officialTier: 0 },
-    { id: 'plugin:zzz-official', kind: 'plugin', name: 'zzz-official', description: 'Official plugin', slashInsertable: true, officialTier: 1 },
-    { id: 'plugin:mmm-builtin', kind: 'plugin', name: 'mmm-builtin', description: 'Builtin plugin', slashInsertable: true, officialTier: 2 },
+    { id: 'plugin:aaa-other', kind: 'plugin', name: 'aaa-other', description: 'Third party plugin', slashInsertable: true, officialTier: 0 },
+    { id: 'plugin:zzz-other', kind: 'plugin', name: 'zzz-other', description: 'Downloaded plugin', slashInsertable: true, officialTier: 0 },
+    { id: 'plugin:mmm-builtin', kind: 'plugin', name: 'mmm-builtin', description: 'Builtin plugin', slashInsertable: true, officialTier: 1 },
     { id: 'mcp:aaa-ext', kind: 'mcp', name: 'aaa-ext', description: 'External MCP', slashInsertable: true, officialTier: 0 },
-    { id: 'mcp:zzz-off', kind: 'mcp', name: 'zzz-off', description: 'Official MCP', slashInsertable: true, officialTier: 1 },
+    { id: 'mcp:zzz-builtin', kind: 'mcp', name: 'zzz-builtin', description: 'Builtin MCP', slashInsertable: true, officialTier: 1 },
   ]);
 
   const plugins = ranker.rank({ draftText: '', query: '', category: 'plugin' });
   assert.deepEqual(
     plugins.map((r) => r.item.name),
-    ['mmm-builtin', 'zzz-official', 'aaa-third']
+    ['mmm-builtin', 'aaa-other', 'zzz-other']
   );
 
   const mcps = ranker.rank({ draftText: '', query: '', category: 'mcp' });
   assert.deepEqual(
     mcps.map((r) => r.item.name),
-    ['zzz-off', 'aaa-ext']
+    ['zzz-builtin', 'aaa-ext']
   );
 });

@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.4-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.5-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -38,13 +38,13 @@
 
 > 以下两张截图均由本仓库真实的 Shadow DOM 界面通过无头 Chrome 在 `2×` Retina 下渲染，使用完全合成的通用示例数据，不包含任何个人插件或私有配置。
 
-### 浅色瓷白主题 · 本地增强推荐与跨类多选
+### 浅色瓷白主题 · Apple 单色分组本地精选（左对齐来源与出处）
 
-<img src="docs/assets/picker-light.png" alt="DoubleSlash 浅色瓷白主题：本地增强推荐与跨类多选" width="100%" />
+<img src="docs/assets/picker-light.png" alt="DoubleSlash 浅色瓷白主题：Apple 单色分组本地精选与左对齐来源列" width="100%" />
 
-### 深色石墨主题 · AI 语义重排与悬浮详情卡
+### 深色石墨主题 · AI 精选分组与单色悬浮详情卡
 
-<img src="docs/assets/picker-dark.png" alt="DoubleSlash 深色石墨主题：AI 智能推荐与悬浮详情卡" width="100%" />
+<img src="docs/assets/picker-dark.png" alt="DoubleSlash 深色石墨主题：AI 精选分组与悬浮出处详情卡" width="100%" />
 
 ---
 
@@ -54,7 +54,7 @@
 
 | 痛点 | 传统操作 | 使用 DoubleSlash 后 |
 | :--- | :--- | :--- |
-| **能力分散难找** | Plugins、Skills、Rules、Agents 与 MCP 分散在内置目录、全局目录与工作区多个位置，英文名称和作用难以记忆 | 自动聚合只读索引，严格对齐 Antigravity 客户端 `Installed` 分类，内置与官方条目置顶，按需实时补译中文 |
+| **能力分散难找** | Plugins、Skills、Rules、Agents 与 MCP 分散在内置目录、全局目录与工作区多个位置，英文名称和作用难以记忆 | 自动聚合只读索引，严格对齐 Antigravity 客户端 `Installed` 分类，仅内置能力标记为 `官方内置` 并置顶，其余统一归为 `其他` 并标注 GitHub 仓库等出处 |
 | **单选与格式割裂** | 一次只能手敲一个 `/skill`，MCP 服务需手动拼凑路由说明，无法复现官方胶囊状态 | 跨分类勾选多项后一次性写入，默认通过粘贴解析器生成原生 `Skill / Plugin / MCP / Rule / Agent` 胶囊 |
 | **缺乏上下文推荐** | 只按字母或前缀过滤，无法依据当前草稿判断本回合该启用哪些工具 | 自动剥离 `//<query>` 读取现有草稿，本地增强引擎秒级排序，可选 AI 模式输出推荐依据与简短理由 |
 | **客户端侵入风险** | 直接修改 `app.asar` 会破坏 macOS 代码签名，每次版本更新后都需要重新修补 | 走外部 `--remote-debugging-port` + Shadow DOM 运行时注入，客户端安装包与代码签名保持原样，支持在线卸载 |
@@ -78,11 +78,12 @@
   - **思考强度可控**：支持 `auto / minimal / low / medium / high / xhigh` 六档思考强度（Gemini 对 `2.5-*` 自动映射 `thinkingBudget: 0`、新系列使用 `thinkingLevel`，避免推理 token 占满超时窗口），响应异常或超时自动静默回退本地结果。
   - **内存缓存与竞态保护**：草稿仅存进程内存 LRU，不写入磁盘；草稿变更时立即中断过期请求。
 
-### 3. 对齐客户端分类与克制视觉
-- 五个标签完全镜像 Antigravity `Plugins → Installed` 页面：`推荐` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`。
-- 自动扫描 `~/.gemini/antigravity/builtin/`（内置插件与内置技能，标记为 `官方内置`）、官方插件（`antigravity-plugins-official`）、全局与工作区扩展，并在各自分类中优先展示官方条目。
-- 采用无 `backdrop-filter` 模糊的实面高对比度 **Apple 瓷白浅色 / 石墨深色** 面板，等高 `52px` 紧凑行（双行截断 + 悬浮展开全文卡片）、滑块分段控件动效与固定高度底部已选托盘（勾选零位移）。
-- **实时按需中文翻译**：`start` 常驻模式下对当前可见的未缓存英文说明通过 `POST` 请求异步补译并写入本地缓存（`0600` 权限），支持 `中 / EN` 实时切换；官方本地 SVG/PNG 图标经过目录越界与脚本消毒后按 `logoMap` 去重下发。
+### 3. Apple 原生单色界面、分组精选与精准出处标注
+- 五个标签对齐 Antigravity `Plugins → Installed` 页面：`推荐` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`。
+- **`推荐` 标签页告别长列表堆砌**：按 `Plugins / Skills / MCP Servers / Agents / Rules` 分组展示——AI 模式下只显示 AI 精选（通常 `1–6` 条，推荐理由前置显示），本地模式下默认精简至 `<= 9` 条（每类 `<= 3` 条），底部提供按需展开入口。
+- **严格区分「官方内置」与「其他」并标注出处**：仅 Antigravity 自带内置目录（`~/.gemini/antigravity/builtin/`）标记为 `官方内置` 并排在前面；从市场/官网下载的插件一律归为 `其他`（`officialTier: 0`）。来源列改为**左对齐**，自动提取 `plugin.json`、`SKILL.md`、`.git/config` 或本地 `origins.json` 中的 GitHub 仓库出处（如 `owner/repo`），悬停卡片展示完整地址。
+- **原生 Apple 单色视觉**：无 `backdrop-filter` 模糊的实面浅色瓷白 / 深色石墨面板，去除彩色底纹和杂色标签，仅保留系统蓝用于已勾选复选框和底部主确认按钮；等高 `52px` 行、滑块分段控件动效与固定高度底部已选托盘。
+- **实时按需中文翻译**：`start` 常驻模式下对当前可见的未缓存英文说明通过 `POST` 请求异步补译并写入本地缓存（`0600` 权限），支持 `中 / EN` 实时切换；本地 SVG/PNG 图标经过目录越界与脚本消毒后按 `logoMap` 去重下发。
 
 ### 4. 零侵入 CDP 架构与原生 macOS 菜单栏应用
 - 零第三方 Node.js 依赖，克隆即用，无需 `npm install`。
@@ -103,8 +104,8 @@
 
 前往 [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) 下载最新版本安装包（无需从源码编译）：
 
-- **安装包**：`DoubleSlash-0.9.4-arm64.dmg`（`arm64` · macOS 13+，约 `1.0 MB`）
-- **校验文件**：`DoubleSlash-0.9.4-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.4-arm64.dmg.sha256`）
+- **安装包**：`DoubleSlash-0.9.5-arm64.dmg`（`arm64` · macOS 13+，约 `1.0 MB`）
+- **校验文件**：`DoubleSlash-0.9.5-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`）
 - **运行依赖**：本机仍需安装 **Node.js `>= 18`**（应用自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
 
 > 当前 Release 安装包采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。拖入「应用程序」后若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -cr /Applications/DoubleSlash.app`。
@@ -124,7 +125,7 @@ cd antigravity-doubleslash
 # 仅构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
 ./apps/macos/build.sh
 
-# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.4-arm64.dmg）
+# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.5-arm64.dmg）
 ./apps/macos/build.sh --dmg
 
 # 构建并安装到 /Applications/DoubleSlash.app
@@ -191,7 +192,7 @@ node ./src/cli.mjs doctor
 | `//` 后继续输入文字 | 实时过滤名称、中文译文与英文说明 |
 | `↑` / `↓` | 移动当前高亮行 |
 | `Space` | 勾选 / 取消勾选当前项（支持跨分类多选） |
-| `Tab` / `Shift + Tab` | 在 `推荐` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` 间切换 |
+| `←` / `→` | 在 `推荐` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` 间切换（不劫持 `Tab` 键） |
 | `Enter` | 插入全部已选项；若尚未勾选，直接插入当前高亮项 |
 | `Esc` 或再输入一个 `/`（`///`） | 立即关闭弹窗并保留普通文本 |
 | 单击复选框或条目任意位置 | 勾选 / 取消勾选并保持弹窗打开 |
@@ -237,7 +238,7 @@ node ./src/cli.mjs [command] [options]
 | `--include-auto-skills` | 关闭 | 包含标记了 `disable-slash-command: true` 的技能 |
 | `--json` | 关闭 | 结构化 JSON 输出（`doctor` / `index` / `detach` / `prune-cache` / `ai-test`） |
 
-数据目录默认位于操作系统用户标准目录（`$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`），包含 `usage.json`、`translations-zh.json`（权限 `0600`）与可选自定义说明覆盖文件 `descriptions.json`（键为 `skill:<name>`、`plugin:<name>` 或 `mcp:<server>`）。不会向项目目录或 Antigravity 安装目录写入任何数据。
+数据目录默认位于操作系统用户标准目录（`$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`），包含 `usage.json`、`translations-zh.json`（权限 `0600`）、可选自定义说明覆盖文件 `descriptions.json` 与可选出处覆盖文件 `origins.json`（键为 `plugin:<name>`、`skill:<name>` 或 `mcp:<server>`）。不会向项目目录或 Antigravity 安装目录写入任何数据。
 
 ---
 
@@ -274,7 +275,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`37 / 37` 通过）。
+测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、GitHub 出处解析与严格官方分类、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`38 / 38` 通过）。
 
 ---
 

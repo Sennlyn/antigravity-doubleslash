@@ -21,7 +21,17 @@ const SYSTEM_PROMPT = [
   'JSON schema: {"summary":"string","picks":[{"id":"string","score":0.0-1.0,"reason":"string"}]}',
 ].join('\n');
 
-export function hashDraftContext({ draftText, catalogVersion, workspaceSignals = [], attachedIds = [], provider, model, thinkingLevel = 'auto' }) {
+export function hashDraftContext({
+  draftText,
+  catalogVersion,
+  workspaceSignals = [],
+  attachedIds = [],
+  provider,
+  model,
+  thinkingLevel = 'auto',
+  customHint = '',
+  maxItems = DEFAULT_AI_MAX_ITEMS,
+}) {
   const h = crypto.createHash('sha256');
   h.update(String(draftText || '').trim());
   h.update('\0');
@@ -31,7 +41,9 @@ export function hashDraftContext({ draftText, catalogVersion, workspaceSignals =
   h.update('\0');
   h.update([...attachedIds].sort().join(','));
   h.update('\0');
-  h.update(`${provider}:${model}:${thinkingLevel}`);
+  h.update(`${provider}:${model}:${thinkingLevel}:${maxItems}`);
+  h.update('\0');
+  h.update(String(customHint || '').trim());
   return h.digest('hex').slice(0, 20);
 }
 
@@ -643,6 +655,8 @@ export class AiRecommender {
       provider: cfg.provider,
       model: cfg.model,
       thinkingLevel: cfg.thinkingLevel,
+      customHint: cfg.customHint,
+      maxItems: cfg.maxItems,
     });
 
     if (!skipCache) {

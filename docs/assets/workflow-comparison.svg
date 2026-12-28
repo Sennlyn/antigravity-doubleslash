@@ -62,7 +62,7 @@
     <g transform="translate(648, 146)">
       <rect x="0" y="0" width="484" height="46" rx="10" fill="#0A84FF" fill-opacity="0.11" stroke="#64B5FF" stroke-opacity="0.16"/>
       <text x="16" y="28" fill="#63E686" font-size="15" font-weight="700">✓</text>
-      <text x="40" y="28" fill="#F5F5F7" font-size="14">对齐官方分类、官方图标与置顶排序，按需实时翻译中文</text>
+      <text x="40" y="28" fill="#F5F5F7" font-size="14">分类清晰、左对齐来源与仓库出处，按需实时翻译中文</text>
     </g>
     <g transform="translate(648, 202)">
       <rect x="0" y="0" width="484" height="46" rx="10" fill="#0A84FF" fill-opacity="0.11" stroke="#64B5FF" stroke-opacity="0.16"/>

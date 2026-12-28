@@ -59,7 +59,7 @@
     <g transform="translate(648, 146)">
       <rect x="0" y="0" width="484" height="46" rx="10" fill="#0A84FF" fill-opacity="0.11" stroke="#64B5FF" stroke-opacity="0.16"/>
       <text x="16" y="28" fill="#63E686" font-size="15" font-weight="700">✓</text>
-      <text x="40" y="28" fill="#F5F5F7" font-size="13.5">Mirrors Installed taxonomy, official logos &amp; tier-first sorting</text>
+      <text x="40" y="28" fill="#F5F5F7" font-size="13.5">Grouped taxonomy, built-in priority &amp; GitHub origin labels</text>
     </g>
     <g transform="translate(648, 202)">
       <rect x="0" y="0" width="484" height="46" rx="10" fill="#0A84FF" fill-opacity="0.11" stroke="#64B5FF" stroke-opacity="0.16"/>
