@@ -11,7 +11,7 @@
 - **不影响应用其他功能**：注入逻辑严格限定在聊天主输入框及悬浮面板自身范围内，做到样式隔离、事件最小侵入、零全局 API 篡改、故障静默降级，并支持一键彻底卸载。
 - **通用与可分发（零硬编码）**：严禁在源码、测试夹具或默认配置中硬编码本机用户名、家目录、私有工作区路径或特定个人已安装的 Skill/MCP 名称；所有路径均通过 `os.homedir()`、环境变量及 CLI 参数动态解析，他人下载仓库后无需改代码即可按文档使用。
 - **分发方式说明**：Antigravity 原生插件及 `hooks.json` 无聊天输入框拦截或悬浮弹窗 API，本工具必须作为独立本地伴随工具（启动脚本 + CDP attach 进程）分发，而非纯原生插件即装即用；面向用户的 README 必须如实说明需启用 `--remote-debugging-port` 及其本地安全边界（仅绑定 `127.0.0.1`、本机其他进程理论可连接该调试端口）与关闭方式。
-- **零外部联网 / 零模型 Token**：推荐与检索 100% 本地运行，不调用外部 LLM 或第三方 API。
+- **受控外部能力 / 零模型 Token**：核心检索、触发、插入与推荐本地运行，不调用外部 LLM API、不消耗模型 Token；允许在安全边界内按需使用轻量外部功能（如谷歌翻译将已脱敏的简短英文描述译为中文并缓存至本地、加载 `plugin.json` 声明的官方 `https://` 图标）。严禁向任何外部服务发送 `env`、`headers`、`token`、`key`、`config.json` 或用户聊天草稿；所有外部功能必须支持超时、本地缓存、断网静默降级与显式关闭开关（如 `--no-translate` / `AGY_NO_TRANSLATE=1`）。
 - **作用域隔离**：本文件仅约束本项目，不继承用户全局 `GEMINI.md` 中的其他角色设定。
 
 ## 2. 技术路线与默认选型
@@ -33,7 +33,8 @@
 - **全局 Skills**：`~/.gemini/config/skills/`、`~/.gemini/skills/`、`~/.gemini/antigravity-cli/skills/`（不要扫已废弃的 `~/.gemini/antigravity/skills/`；`~/.agents/skills/` 仅在所属目录作为工作区打开时才生效）。
 - **全局 Plugins**：`~/.gemini/config/plugins/<dir>/`（解析 `plugin.json`、`skills/*/SKILL.md`、`mcp_config.json`；忽略损坏清单）。
 - **工作区级（可选，若可探测当前活跃工作区）**：`<workspace>/.agents/skills/`、`<workspace>/.agents/plugins/`。
-- **Skill Frontmatter 过滤**：读取 `name`、`description`、`disable-slash-command`。标记了 `disable-slash-command: true` 的 Skill 默认不作为 `/name` 斜杠指令插入（可标注「仅自动触发」或排除在斜杠输出之外）。
+- **Skill Frontmatter 与官方图标解析**：读取 `name`、`description`、`disable-slash-command` 及可选 `logo`。标记了 `disable-slash-command: true` 的 Skill 默认不作为 `/name` 斜杠指令插入。插件 `plugin.json` 或 Skill 声明的 `logo` 若为本地相对路径（`.svg`/`.png`/`.jpg`/`.jpeg`/`.webp`），需校验不越界出所在目录、限制体积并对 SVG 剥离脚本与事件属性后转为 `data:` URI（按 `logoMap` 去重下发）；若为 `https://` 官方地址则直接透传，加载失败时静默回退内置 SVG 图标。
+- **可选中文翻译缓存**：可通过 `src/discovery/translator.mjs` 将脱敏后的简短英文说明按批调用谷歌翻译（仅在有缺失项时异步执行），结果以 SHA-256 为键缓存于用户标准数据目录 `translations-zh.json`（权限 `0600`），并纳入本地 BM25 语料支持中文搜索；传 `--no-translate` 可强制保持纯离线模式。
 - **MCP 数据**：
   - `~/.gemini/config/mcp_config.json`（只取 server key，绝不输出/索引 `env`、`headers` 等敏感值）。
   - `~/.gemini/antigravity/mcp/<serverName>/` 下的工具 schema `.json` 与 `instructions.md`（提取工具名与简短描述用于推荐匹配）。
@@ -56,8 +57,11 @@
   - **零全局污染与可卸载**：严禁 monkey-patch `fetch`、`XMLHttpRequest`、`history`、原生原型链或全局快捷键；严禁全页高频轮询与高开销 `MutationObserver` 全量重扫；所有状态集中在 `window.__agySlashMultiPicker` 下，并提供 `destroy()` 一键彻底移除监听、定时器与宿主 DOM 节点。
   - **故障静默降级**：注入脚本关键路径均包裹 `try/catch`；出现选择器失配或运行时异常时立即关闭弹窗并放行原生输入，不影响消息发送与客户端正常使用。
 - **Skill 与 MCP 的正确插入方式**：
-  - **Skill**：Antigravity 原生仅解析**开头连续的** `/skill-a /skill-b`（最小原型阶段先实机验证多 Skill 连续解析行为）。无论 `//` 在行首还是句子中间触发，移除 `//<query>` 后，将所选 Skill 统一**前置到输入框最开头**（空格分隔），保留用户原有句子。
-  - **MCP**：Antigravity 中 MCP 工具默认由模型调用，不走 `/` 语法。勾选 MCP 时默认插入显式路由提示（格式可配置，默认 `[优先使用 MCP: <server1>, <server2>]`）；若检测到对应 MCP prompt 已导出为 `/` Skill，则按 Skill 方式前置插入。
+  - **默认官方胶囊格式**：优先通过 Antigravity 输入框内置粘贴解析器（`ClipboardEvent('paste')` 传入官方 `qy()` Markdown 链接）生成原生 `contextScopeItemMention` 胶囊，自动附带官方 Logo、悬浮提示与跳转链接：Skill 插入 `slashCommand` 胶囊，插件托管 MCP 插入 `plugin` 胶囊（同插件多 MCP 额外附 `MCP: <server>` 消歧），独立 MCP 使用与官方 `MCP App:` 同款的 `textBlock` 胶囊（携带显式路由提示文本）。
+  - **纯文本回退**：传 `--plain-text`、自定义 `--mcp-template` 或宿主未接管粘贴事件时，自动退回纯文本前置 `/skill-a /skill-b` 与末尾合并 `[优先使用 MCP: <server1>, <server2>]`。
+- **交互与视觉规范**：
+  - 面板采用无 `backdrop-filter` 的实面高对比度 Apple 风格（浅色瓷白 / 深色石墨）与多列 CSS Grid（`勾选`｜`名称与类型`｜`功能说明`｜`来源`），左侧优先展示官方图标（无图标或加载失败时回退统一线宽 SVG）；底部已选托盘固定高度避免勾选位移，支持 `中 / EN` 实时切换及滑块分段控件动效。
+  - 鼠标单击复选框热区或条目任意位置均为勾选/取消勾选（不关闭弹窗），双击条目正文或点击「插入已选」/ 按 `Enter` 执行插入。
 
 ## 5. 本地推荐引擎
 
@@ -89,4 +93,5 @@
 
 - **默认 CDP 端口**：`9223`（可通过 CLI 参数或环境变量覆盖；若已有常驻调试端口则复用）
 - **默认 MCP 路由提示模板**：`[优先使用 MCP: <list>]`（可通过配置/参数修改为其他格式或自然语言句式）
-- **启动脚本范围**：核心 Node 代码跨平台；启动脚本优先提供 macOS（`scripts/launch-agy-cdp.sh`），后续按需补充 Windows（`.ps1`/`.cmd`）与 Linux（`.sh`）
+- **默认翻译开关**：默认启用异步谷歌翻译并本地缓存（可通过 `--no-translate` 或 `AGY_NO_TRANSLATE=1` 关闭以强制纯离线模式）
+- **默认插入模式**：默认插入官方胶囊格式（可通过 `--plain-text` 或自定义 `--mcp-template` 回退纯文本）

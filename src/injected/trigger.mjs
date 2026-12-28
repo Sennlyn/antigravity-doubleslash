@@ -150,6 +150,122 @@ function extractExistingMcpHint(text, template = DEFAULT_MCP_TEMPLATE) {
 }
 
 /**
+ * Builds Antigravity's native paste-link markdown tokens (parsed by Lexical's `J_b` paste handler
+ * into genuine official `skill-scope-item-pill`, `plugin` pill, and `textBlock` MCP pills).
+ */
+export function buildOfficialPillTokens(selectedItems = []) {
+  const encodeUriComponentStrict = (val) =>
+    encodeURIComponent(String(val || ''))
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29');
+  const sanitizeDisplay = (val) =>
+    String(val || '')
+      .replace(/[\[\]\r\n]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const tokens = [];
+  const seenKeys = new Set();
+
+  for (const item of selectedItems || []) {
+    if (!item || typeof item !== 'object') continue;
+
+    if (item.kind === 'skill') {
+      if (item.slashInsertable === false) continue;
+      const cleanName = String(item.name || '').trim().replace(/^\/+/, '');
+      if (!cleanName) continue;
+      const dedupeKey = `skill:${cleanName.toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      tokens.push({
+        key: dedupeKey,
+        kind: 'skill',
+        label: cleanName,
+        dataUriHint: `/skills/${cleanName}/SKILL.md`,
+        markdown: `[${sanitizeDisplay(cleanName)}](slashCommand;${cleanName})`,
+      });
+      continue;
+    }
+
+    if (item.kind === 'mcp') {
+      // Exported MCP prompt skill -> official slashCommand skill pill
+      if (item.exportedSkillName && String(item.exportedSkillName).trim()) {
+        const cleanSkill = String(item.exportedSkillName).trim().replace(/^\/+/, '');
+        const dedupeKey = `skill:${cleanSkill.toLowerCase()}`;
+        if (!seenKeys.has(dedupeKey)) {
+          seenKeys.add(dedupeKey);
+          tokens.push({
+            key: dedupeKey,
+            kind: 'skill',
+            label: cleanSkill,
+            dataUriHint: `/skills/${cleanSkill}/SKILL.md`,
+            markdown: `[${sanitizeDisplay(cleanSkill)}](slashCommand;${cleanSkill})`,
+          });
+        }
+        continue;
+      }
+
+      // Plugin-backed MCP server -> official Antigravity Plugin pill (with real plugin logo)
+      const pluginPath = typeof item.pluginPath === 'string' ? item.pluginPath.trim() : '';
+      if (pluginPath) {
+        const pluginLabel =
+          sanitizeDisplay(item.pluginDisplayName || item.pluginName || item.name) || 'plugin';
+        const pluginKey = `plugin:${pluginPath}`;
+        if (!seenKeys.has(pluginKey)) {
+          seenKeys.add(pluginKey);
+          tokens.push({
+            key: pluginKey,
+            kind: 'plugin',
+            label: pluginLabel,
+            dataUri: `plugin:${pluginPath}`,
+            markdown: `[${pluginLabel}](plugin;${pluginPath})`,
+          });
+        }
+        // If plugin bundles multiple distinct MCP servers, also add specific server textBlock pill
+        const serverName = String(item.name || '').trim();
+        const sameAsPlugin =
+          serverName.toLowerCase() === String(item.pluginName || '').toLowerCase() ||
+          serverName.toLowerCase() === pluginLabel.toLowerCase();
+        if (item.pluginMcpCount > 1 && serverName && !sameAsPlugin) {
+          const mcpLabel = `MCP: ${serverName}`;
+          const mcpKey = `textBlock:${mcpLabel.toLowerCase()}`;
+          if (!seenKeys.has(mcpKey)) {
+            seenKeys.add(mcpKey);
+            const content = `优先使用 MCP 服务 ${serverName}`;
+            tokens.push({
+              key: mcpKey,
+              kind: 'mcp',
+              label: mcpLabel,
+              dataUri: `label:${mcpLabel}`,
+              markdown: `[${sanitizeDisplay(mcpLabel)}](textBlock;label:${encodeUriComponentStrict(mcpLabel)}:${encodeUriComponentStrict(content)})`,
+            });
+          }
+        }
+        continue;
+      }
+
+      // Standalone MCP server (not owned by a plugin) -> official Antigravity textBlock pill
+      const serverName = String(item.name || '').trim();
+      if (!serverName) continue;
+      const mcpLabel = `MCP: ${serverName}`;
+      const mcpKey = `textBlock:${mcpLabel.toLowerCase()}`;
+      if (seenKeys.has(mcpKey)) continue;
+      seenKeys.add(mcpKey);
+      const content = `优先使用 MCP 服务 ${serverName}`;
+      tokens.push({
+        key: mcpKey,
+        kind: 'mcp',
+        label: mcpLabel,
+        dataUri: `label:${mcpLabel}`,
+        markdown: `[${sanitizeDisplay(mcpLabel)}](textBlock;label:${encodeUriComponentStrict(mcpLabel)}:${encodeUriComponentStrict(content)})`,
+      });
+    }
+  }
+
+  return tokens;
+}
+
+/**
  * Composes final input box text after removing `//<query>`, prepending selected `/skill-a /skill-b`
  * at the very beginning of the message, and merging selected MCP servers into the routing hint.
  */

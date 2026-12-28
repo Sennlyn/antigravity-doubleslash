@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import { parseCliArgs, DEFAULT_CDP_PORT, DEFAULT_MCP_TEMPLATE } from './config.mjs';
 import { discoverCapabilities } from './discovery/scanner.mjs';
+import {
+  TranslationStore,
+  applyCachedTranslations,
+  translateMissingDescriptions,
+} from './discovery/translator.mjs';
 import { PickerDaemon, detachFromAntigravity } from './cdp/client.mjs';
 import { runDoctor, formatDoctorReport } from './launcher/doctor.mjs';
 
@@ -16,6 +21,7 @@ function printHelp() {
   doctor     环境自检：检查 Node 版本、安全边界、CDP 端口、主窗口识别与 Skill/MCP 索引
   detach     一键卸载：立即调用所有窗口的 destroy() 移除 DOM 宿主节点与事件监听
   index      只读列出当前扫描到的本地 Skills 与已脱敏 MCP 服务摘要
+  translate  预热/刷新本地 Skill 与 MCP 说明的谷歌中文翻译缓存
   help       显示帮助说明
 
 选项:
@@ -24,6 +30,8 @@ function printHelp() {
       --mcp-template <tpl>   勾选 MCP 时的提示模板 (默认: "${DEFAULT_MCP_TEMPLATE}")
   -w, --workspace <path>     可选：附加扫描指定工作区下的 .agents/skills 与工作区特征
       --include-auto-skills  在候选列表中包含 disable-slash-command: true 的技能
+      --plain-text           插入纯文本 /skill 与 MCP 提示（关闭默认官方胶囊格式）
+      --no-translate         禁用谷歌翻译联网请求（严格保持 100% 本地离线模式）
       --json                 以 JSON 格式输出 (适用于 doctor / index / detach)
   -h, --help                 显示帮助说明
 `);
@@ -41,6 +49,28 @@ async function main() {
 
   if (options.help || options.command === 'help') {
     printHelp();
+    return;
+  }
+
+  if (options.command === 'translate') {
+    const store = new TranslationStore();
+    store.load();
+    const catalog = discoverCapabilities({ workspaceDir: options.workspace });
+    const pre = applyCachedTranslations(catalog.items, store);
+    console.log(
+      `[doubleslash] 已命中缓存 ${pre.translatedCount} 条，待翻译英文说明 ${pre.pendingCount} 条（仅发送脱敏后的简短描述）…`
+    );
+    const res = await translateMissingDescriptions(catalog.items, store, {
+      onBatch: (_delta, progress) => {
+        process.stdout.write(
+          `\r[doubleslash] 正在翻译进度: ${progress.translated}/${progress.total}`
+        );
+      },
+    });
+    if (pre.pendingCount > 0) process.stdout.write('\n');
+    console.log(
+      `[doubleslash] 翻译完成: 新增 ${res.translated} 条，失败 ${res.failed} 条${res.offline ? '（网络不可达，已降级保留原文）' : ''}。缓存位置: ${store.filePath}`
+    );
     return;
   }
 

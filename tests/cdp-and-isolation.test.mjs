@@ -20,6 +20,7 @@ import {
   HOST_ELEMENT_ID,
   GLOBAL_NAMESPACE,
 } from '../src/injected/bundle.mjs';
+import { PICKER_SHADOW_STYLES } from '../src/injected/ui-styles.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -280,7 +281,13 @@ function createSimulatedDomEnvironment() {
           return e;
         };
         mk('query-text is-placeholder', 'span');
-        mk('context-dot', 'span');
+        mk('context-badge', 'span');
+        mk('trans-status', 'span');
+        mk('col-head-desc', 'span');
+        for (const lang of ['zh', 'en']) {
+          const lb = mk('lang-btn', 'button');
+          lb.dataset.lang = lang;
+        }
         for (const tab of ['recommended', 'skill', 'mcp']) {
           const btn = mk('tab-btn', 'button');
           btn.dataset.tab = tab;
@@ -290,10 +297,9 @@ function createSimulatedDomEnvironment() {
           btn.appendChild(cnt);
         }
         mk('list', 'ul');
-        mk('selected-tray', 'div');
-        mk('chips', 'div');
+        mk('tray-left', 'div');
         mk('apply-btn', 'button');
-        mk('enter-action', 'span');
+        mk('footer-right', 'span');
       }
     }
     setAttribute(k, v) {
@@ -728,7 +734,9 @@ test('Lexical contenteditable composer triggers on capture-phase input, preserve
   assert.equal(oldDestroyed, true, 'Must destroy stale previous version before re-mounting');
 
   const api = win[GLOBAL_NAMESPACE];
-  assert.equal(api.version, '0.1.2');
+  assert.equal(api.version, '0.4.0');
+  // Verify NO glass backdrop-filter blur anywhere in the stylesheet (solid Apple ceramic/graphite material)
+  assert.equal(/backdrop-filter/i.test(PICKER_SHADOW_STYLES), false, 'Stylesheet must not use backdrop-filter blur');
   lexicalEl.focus();
 
   // Verify CAPTURE-phase-only input event triggers popup (bubble listener would miss it!)
@@ -779,6 +787,68 @@ test('Lexical contenteditable composer triggers on capture-phase input, preserve
   api.destroy();
   assert.equal(win.listenerCountTotal(), 0);
   assert.equal(doc.listenerCountTotal(), 0);
+});
+
+test('Realtime translation binding requests each visible uncached English item once across re-renders', async () => {
+  const { win, doc, composerInput } = createSimulatedDomEnvironment();
+  const requests = [];
+  win.__agyPickerRequestTranslate = (jsonIds) => requests.push(JSON.parse(jsonIds));
+
+  const scriptSource = buildInjectedScript({
+    items: [
+      {
+        id: 'skill:english-one',
+        kind: 'skill',
+        name: 'english-one',
+        description: 'Inspect structured documents and extract verifiable metrics cleanly.',
+        slashInsertable: true,
+      },
+    ],
+    config: { translateEnabled: true, translationState: 'idle' },
+  });
+
+  const context = vm.createContext(
+    Object.assign(win, {
+      window: win,
+      globalThis: win,
+      Set,
+      Map,
+      RegExp,
+      JSON,
+      Math,
+      Date,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Error,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+    })
+  );
+  vm.runInContext(scriptSource, context);
+
+  const api = win[GLOBAL_NAMESPACE];
+  composerInput.focus();
+  composerInput.value = '//';
+  composerInput.setSelectionRange(2, 2);
+  api.evaluateNow();
+  await new Promise((r) => setTimeout(r, 170));
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], ['skill:english-one']);
+
+  // Triggering another re-render must NOT duplicate the request for the same ID
+  api.evaluateNow();
+  await new Promise((r) => setTimeout(r, 170));
+  assert.equal(requests.length, 1);
+
+  api.applyTranslations({
+    translations: { 'skill:english-one': '检查结构化文档并提取可验证指标。' },
+    translationState: 'ready',
+  });
+  api.destroy();
 });
 
 // ---------------------------------------------------------------------------

@@ -10,6 +10,11 @@ import {
 } from './targets.mjs';
 import { buildInjectedScript, GLOBAL_NAMESPACE } from '../injected/bundle.mjs';
 import { discoverCapabilities, UsageStore } from '../discovery/scanner.mjs';
+import {
+  TranslationStore,
+  applyCachedTranslations,
+  translateMissingDescriptions,
+} from '../discovery/translator.mjs';
 import { resolveDiscoveryPaths } from '../discovery/paths.mjs';
 
 export function fetchCdpJson(host, port, endpointPath, { timeoutMs = 2500 } = {}) {
@@ -193,7 +198,7 @@ export async function probeHubWindowTarget(session) {
 export async function attachSessionToHubTarget(
   target,
   payload,
-  { onUsageSelection = null, keepAlive = true } = {}
+  { onUsageSelection = null, onRequestTranslate = null, keepAlive = true } = {}
 ) {
   const session = new CdpSession(target.webSocketDebuggerUrl);
   await session.connect();
@@ -208,22 +213,42 @@ export async function attachSessionToHubTarget(
     await session.send('Page.enable');
     await session.send('Runtime.enable');
 
-    if (keepAlive && typeof onUsageSelection === 'function') {
-      try {
-        await session.send('Runtime.addBinding', { name: '__agyPickerRecordUsage' });
-        session.on('Runtime.bindingCalled', (params) => {
-          if (params?.name === '__agyPickerRecordUsage' && typeof params.payload === 'string') {
-            try {
-              const ids = JSON.parse(params.payload);
-              if (Array.isArray(ids)) onUsageSelection(ids);
-            } catch {
-              // Ignore malformed payload
-            }
-          }
-        });
-      } catch {
-        // Binding already exists or unsupported: non-fatal
+    if (keepAlive && (typeof onUsageSelection === 'function' || typeof onRequestTranslate === 'function')) {
+      if (typeof onUsageSelection === 'function') {
+        try {
+          await session.send('Runtime.addBinding', { name: '__agyPickerRecordUsage' });
+        } catch {
+          // Already registered
+        }
       }
+      if (typeof onRequestTranslate === 'function') {
+        try {
+          await session.send('Runtime.addBinding', { name: '__agyPickerRequestTranslate' });
+        } catch {
+          // Already registered
+        }
+      }
+      session.on('Runtime.bindingCalled', (params) => {
+        if (!params || typeof params.payload !== 'string') return;
+        if (params.name === '__agyPickerRecordUsage' && typeof onUsageSelection === 'function') {
+          try {
+            const ids = JSON.parse(params.payload);
+            if (Array.isArray(ids)) onUsageSelection(ids);
+          } catch {
+            // Ignore malformed payload
+          }
+        } else if (
+          params.name === '__agyPickerRequestTranslate' &&
+          typeof onRequestTranslate === 'function'
+        ) {
+          try {
+            const ids = JSON.parse(params.payload);
+            if (Array.isArray(ids)) onRequestTranslate(ids);
+          } catch {
+            // Ignore malformed payload
+          }
+        }
+      });
     }
 
     const scriptSource = buildInjectedScript(payload);
@@ -317,11 +342,15 @@ export class PickerDaemon {
     this.options = options;
     this.usageStore = new UsageStore();
     this.usageStore.load();
+    this.translationStore = new TranslationStore();
+    this.translationStore.load();
     this.catalog = null;
     this.activeSessions = new Map(); // targetId -> { session, scriptIdentifier, safeUrl }
     this.watchers = [];
     this.pollTimer = null;
     this.reloadDebounceTimer = null;
+    this.translating = false;
+    this.translationState = 'idle'; // 'idle' | 'loading' | 'ready' | 'offline' | 'disabled'
     this.stopped = false;
   }
 
@@ -330,22 +359,169 @@ export class PickerDaemon {
       this.catalog = discoverCapabilities({
         workspaceDir: this.options.workspace || '',
       });
+      if (this.options.translateEnabled !== false) {
+        const stats = applyCachedTranslations(this.catalog.items, this.translationStore);
+        this.translationState = stats.pendingCount > 0 ? 'idle' : 'ready';
+      } else {
+        this.translationState = 'disabled';
+      }
     }
     return {
       items: this.catalog.items,
+      logoMap: this.catalog.logoMap || {},
       workspaceSignals: this.catalog.workspaceSignals,
       usageMap: this.usageStore.getSnapshot(),
       config: {
         mcpTemplate: this.options.mcpTemplate,
         includeAutoSkills: Boolean(this.options.includeAutoSkills),
+        plainTextInsert: Boolean(this.options.plainTextInsert),
+        translateEnabled: this.options.translateEnabled !== false,
+        translationState: this.translationState,
       },
     };
+  }
+
+  async broadcastTranslationDelta(deltaMap, nextState) {
+    if (nextState) this.translationState = nextState;
+    const msg = {
+      translations: deltaMap || {},
+      translationState: this.translationState,
+    };
+    for (const [targetId, entry] of this.activeSessions.entries()) {
+      if (entry.session.closed) {
+        this.activeSessions.delete(targetId);
+        continue;
+      }
+      try {
+        await entry.session.send('Runtime.evaluate', {
+          expression: `window.${GLOBAL_NAMESPACE} && window.${GLOBAL_NAMESPACE}.applyTranslations && window.${GLOBAL_NAMESPACE}.applyTranslations(${JSON.stringify(msg)})`,
+          returnByValue: true,
+        });
+      } catch {
+        // Ignore transient target disconnect
+      }
+    }
+  }
+
+  triggerRealtimeTranslationForIds(ids = []) {
+    if (this.options.translateEnabled === false || this.stopped || !this.catalog) {
+      return Promise.resolve();
+    }
+    if (!Array.isArray(ids) || ids.length === 0) return Promise.resolve();
+    const idSet = new Set(ids.filter((x) => typeof x === 'string' && x.trim()));
+    const targetItems = (this.catalog.items || []).filter((it) => idSet.has(it.id));
+    if (targetItems.length === 0) return Promise.resolve();
+
+    const { pendingCount } = applyCachedTranslations(targetItems, this.translationStore);
+    if (pendingCount === 0) {
+      const readyDelta = {};
+      for (const it of targetItems) {
+        if (it.zhDescription) readyDelta[it.id] = it.zhDescription;
+      }
+      return this.broadcastTranslationDelta(readyDelta, this.translationState);
+    }
+
+    this.broadcastTranslationDelta({}, 'loading').catch(() => {});
+    return translateMissingDescriptions(targetItems, this.translationStore, {
+      batchMaxItems: 12,
+      delayMs: 100,
+      shouldStop: () => this.stopped,
+      onBatch: async (deltaMap) => {
+        // Mirror translated summaries into the full catalog immediately
+        for (const it of this.catalog.items || []) {
+          if (deltaMap[it.id]) it.zhDescription = deltaMap[it.id];
+        }
+        await this.broadcastTranslationDelta(deltaMap, 'loading');
+      },
+    })
+      .then(async (summary) => {
+        const nextState = summary.offline ? 'offline' : this.translating ? 'loading' : 'ready';
+        await this.broadcastTranslationDelta({}, nextState);
+        if (summary.translated > 0 && !this.stopped) {
+          await this.updateNewDocumentScriptsOnly();
+        }
+      })
+      .catch(() => {});
+  }
+
+  triggerBackgroundTranslation({ log = true } = {}) {
+    if (this.options.translateEnabled === false) {
+      this.translationState = 'disabled';
+      return Promise.resolve();
+    }
+    if (this.translating || this.stopped || !this.catalog) return Promise.resolve();
+
+    const { pendingCount } = applyCachedTranslations(this.catalog.items, this.translationStore);
+    if (pendingCount === 0) {
+      this.translationState = 'ready';
+      return Promise.resolve();
+    }
+
+    this.translating = true;
+    this.translationState = 'loading';
+    this.broadcastTranslationDelta({}, 'loading').catch(() => {});
+
+    return translateMissingDescriptions(this.catalog.items, this.translationStore, {
+      shouldStop: () => this.stopped,
+      onBatch: async (deltaMap) => {
+        await this.broadcastTranslationDelta(deltaMap, 'loading');
+      },
+    })
+      .then(async (summary) => {
+        this.translationState = summary.offline ? 'offline' : 'ready';
+        await this.broadcastTranslationDelta({}, this.translationState);
+        // Re-register updated new-document script with full cache for page reloads
+        if (summary.translated > 0 && !this.stopped) {
+          await this.updateNewDocumentScriptsOnly();
+          if (log) {
+            console.log(
+              `[agy-picker] 谷歌翻译缓存已更新: 新增 ${summary.translated} 条中文说明${summary.offline ? '（网络不可达，其余保留原文）' : ''}`
+            );
+          }
+        }
+      })
+      .catch(() => {
+        this.translationState = 'offline';
+      })
+      .finally(() => {
+        this.translating = false;
+      });
+  }
+
+  async updateNewDocumentScriptsOnly() {
+    const payload = this.buildPayload();
+    const scriptSource = buildInjectedScript(payload);
+    for (const [targetId, entry] of this.activeSessions.entries()) {
+      const { session } = entry;
+      if (session.closed) {
+        this.activeSessions.delete(targetId);
+        continue;
+      }
+      try {
+        if (entry.scriptIdentifier) {
+          await session
+            .send('Page.removeScriptToEvaluateOnNewDocument', {
+              identifier: entry.scriptIdentifier,
+            })
+            .catch(() => {});
+        }
+        const docRes = await session.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: scriptSource,
+        });
+        entry.scriptIdentifier = docRes?.identifier || '';
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   async refreshCatalogAndBroadcast({ log = true } = {}) {
     this.catalog = discoverCapabilities({
       workspaceDir: this.options.workspace || '',
     });
+    if (this.options.translateEnabled !== false) {
+      applyCachedTranslations(this.catalog.items, this.translationStore);
+    }
     const payload = this.buildPayload();
     const scriptSource = buildInjectedScript(payload);
 
@@ -383,6 +559,7 @@ export class PickerDaemon {
         `[agy-picker] 索引已刷新: ${stats.slashSkills} 可插入 Skills (另 ${stats.autoOnlySkills} 仅自动触发), ${stats.totalMcps} MCP 服务`
       );
     }
+    this.triggerBackgroundTranslation({ log });
   }
 
   async syncTargetsOnce({ keepAlive = true, quiet = false } = {}) {
@@ -423,6 +600,9 @@ export class PickerDaemon {
         keepAlive,
         onUsageSelection: (ids) => {
           this.usageStore.recordSelection(ids);
+        },
+        onRequestTranslate: (ids) => {
+          this.triggerRealtimeTranslationForIds(ids).catch(() => {});
         },
       });
 
@@ -514,6 +694,8 @@ export class PickerDaemon {
 
     await tick();
     this.pollTimer = setInterval(tick, this.options.pollIntervalMs || 2500);
+    // Warm up Google Translate cache in the background without blocking startup or UI
+    this.triggerBackgroundTranslation({ log: true });
   }
 
   async stop({ detachFromPages = false } = {}) {

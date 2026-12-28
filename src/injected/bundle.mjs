@@ -12,6 +12,7 @@ import {
   detectSlashTrigger,
   extractDraftWithoutTrigger,
   formatMcpRoutingHint,
+  buildOfficialPillTokens,
   composeInsertion,
 } from './trigger.mjs';
 import {
@@ -25,7 +26,7 @@ import { DEFAULT_MCP_TEMPLATE } from '../config.mjs';
 
 export const HOST_ELEMENT_ID = 'agy-slash-multi-picker-host';
 export const GLOBAL_NAMESPACE = '__agySlashMultiPicker';
-export const RUNTIME_VERSION = '0.1.2';
+export const RUNTIME_VERSION = '0.4.0';
 
 /**
  * Self-contained runtime factory executed inside the renderer window (or a simulated window in tests).
@@ -36,9 +37,11 @@ export function runtimeFactory(deps, initialPayload) {
     HOST_ID,
     NAMESPACE,
     VERSION,
+    DEFAULT_MCP_TPL,
     SHADOW_CSS,
     detectTriggerFn,
     extractDraftFn,
+    buildOfficialPillTokensFn,
     composeInsertionFn,
     createRankerFn,
   } = deps;
@@ -602,6 +605,160 @@ export function runtimeFactory(deps, initialPayload) {
     return allOk;
   }
 
+  function collectExistingOfficialPills(editorEl) {
+    const existingKeys = new Set();
+    try {
+      const decorators = editorEl.querySelectorAll
+        ? editorEl.querySelectorAll('[data-lexical-decorator="true"]')
+        : [];
+      for (const dec of decorators) {
+        const uriEl = dec.querySelector ? dec.querySelector('[data-uri]') : null;
+        const uri = uriEl ? uriEl.getAttribute('data-uri') || '' : '';
+        const text = (dec.textContent || '').trim();
+        const isSkill = Boolean(
+          dec.querySelector && dec.querySelector('[data-testid="skill-scope-item-pill"]')
+        );
+        if (isSkill && text) {
+          existingKeys.add(`skill:${text.toLowerCase()}`);
+        }
+        if (uri) {
+          existingKeys.add(uri.toLowerCase());
+          if (uri.startsWith('plugin:')) {
+            existingKeys.add(uri);
+          } else if (uri.startsWith('label:')) {
+            existingKeys.add(`textBlock:${uri.slice('label:'.length).toLowerCase()}`);
+          } else if (uri.includes('/SKILL.md') && text) {
+            existingKeys.add(`skill:${text.toLowerCase()}`);
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return existingKeys;
+  }
+
+  function findLeadingPillsEndOffset(editorEl) {
+    try {
+      const firstPara = editorEl.firstElementChild;
+      if (!firstPara || !firstPara.childNodes) return 0;
+      let offset = 0;
+      for (const child of firstPara.childNodes) {
+        if (child.nodeType === 1 && child.getAttribute('contenteditable') === 'false') {
+          offset += ((child.textContent || '').trim() || '@item').length;
+          continue;
+        }
+        if (child.nodeType === 1 && child.getAttribute('data-lexical-text') === 'true') {
+          const val = child.textContent || '';
+          if (/^[ \t\u00A0]+$/.test(val)) {
+            offset += val.length;
+            continue;
+          }
+          break;
+        }
+        if (child.nodeType === 3) {
+          const val = child.nodeValue || '';
+          if (/^[ \t\u00A0]+$/.test(val)) {
+            offset += val.length;
+            continue;
+          }
+          break;
+        }
+        break;
+      }
+      return offset;
+    } catch {
+      return 0;
+    }
+  }
+
+  function dispatchOfficialPillPaste(editorEl, markdownText) {
+    if (typeof win.DataTransfer !== 'function' || typeof win.ClipboardEvent !== 'function') {
+      return false;
+    }
+    const dt = new win.DataTransfer();
+    dt.setData('text/plain', markdownText);
+    const pasteEv = new win.ClipboardEvent('paste', {
+      clipboardData: dt,
+      bubbles: true,
+      cancelable: true,
+    });
+    editorEl.dispatchEvent(pasteEv);
+    return pasteEv.defaultPrevented === true;
+  }
+
+  async function applyOfficialPillsInsertion(editorEl, trigger, selectedItems) {
+    if (typeof win.DataTransfer !== 'function' || typeof win.ClipboardEvent !== 'function') {
+      return false;
+    }
+    if (!editorEl.__lexicalEditor && !editorEl.closest?.('[data-testid="agent-input-box"]')) {
+      return false;
+    }
+
+    const allTokens = buildOfficialPillTokensFn(selectedItems);
+    if (allTokens.length === 0) return false;
+
+    const existingKeys = collectExistingOfficialPills(editorEl);
+    const tokensToInsert = allTokens.filter(
+      (tok) =>
+        !existingKeys.has(tok.key) &&
+        !(tok.dataUri && existingKeys.has(tok.dataUri)) &&
+        !(tok.dataUri && existingKeys.has(tok.dataUri.toLowerCase()))
+    );
+
+    const initialText = readEditorSnapshot(editorEl).text;
+    const delSpan = computeTriggerDeleteSpan(initialText, trigger.startOffset, trigger.endOffset);
+    const isReplacingEntireInput = delSpan.start === 0 && delSpan.end === initialText.length;
+
+    // All selected items already exist as official pills: just delete //<query>
+    if (tokensToInsert.length === 0) {
+      return execRangeEdit(editorEl, delSpan.start, delSpan.end, '');
+    }
+
+    const markdownJoined = tokensToInsert.map((t) => t.markdown).join(' ');
+
+    // Case 1: Empty draft (input only contained `//<query>`) -> atomic single paste replaces `//<query>`
+    if (isReplacingEntireInput) {
+      const startPt = resolveDomPointAtLinearOffset(editorEl, 0);
+      const endPt = resolveDomPointAtLinearOffset(editorEl, initialText.length);
+      if (!setDomSelectionRange(startPt, endPt)) return false;
+      await waitForEditorSync();
+      const handled = dispatchOfficialPillPaste(editorEl, `${markdownJoined} `);
+      if (!handled) return false;
+      await waitForEditorSync();
+      return true;
+    }
+
+    // Case 2: Non-empty draft -> delete //<query> first, then paste official pills after existing leading pills
+    const leadEndBefore = findLeadingPillsEndOffset(editorEl);
+    const deleted = await execRangeEdit(editorEl, delSpan.start, delSpan.end, '');
+    if (!deleted) return false;
+
+    // Compute exact offset right after existing leading pills (adjusted if trigger was before/inside)
+    const leadEndAfter = findLeadingPillsEndOffset(editorEl);
+    const insertAt = Math.min(leadEndAfter, leadEndBefore);
+    const afterDeleteText = readEditorSnapshot(editorEl).text;
+    const needLeadingSpace =
+      insertAt > 0 && !/[\s\u00A0]$/.test(afterDeleteText.slice(0, insertAt));
+    const needTrailingSpace =
+      insertAt < afterDeleteText.length
+        ? !/^[\s\u00A0]/.test(afterDeleteText.slice(insertAt))
+        : true;
+    const pasteString = `${needLeadingSpace ? ' ' : ''}${markdownJoined}${needTrailingSpace ? ' ' : ''}`;
+
+    const insertPt = resolveDomPointAtLinearOffset(editorEl, insertAt);
+    if (!setDomSelectionRange(insertPt, insertPt)) return false;
+    await waitForEditorSync();
+    const handled = dispatchOfficialPillPaste(editorEl, pasteString);
+    if (!handled) return false;
+    await waitForEditorSync();
+
+    // Place caret neatly after pasted pills + trailing space when body starts with whitespace, or at end of draft
+    const finalText = readEditorSnapshot(editorEl).text;
+    setDomCaretAtLinearOffset(editorEl, finalText.length);
+    return true;
+  }
+
   async function applyInsertionToEditor(editorEl, trigger, selectedItems, mcpTemplate) {
     const snapshot = readEditorSnapshot(editorEl);
     const composed = composeInsertionFn({
@@ -639,9 +796,26 @@ export function runtimeFactory(deps, initialPayload) {
       editorEl.focus({ preventScroll: true });
     }
 
-    // Primary path: surgical reverse-order DOM Range + selectionchange + execCommand/paste edits
-    // Preserves inline @mention decorator pills, multiline breaks, undo stack, and React state
-    // without touching any private/minified Lexical internals!
+    const cfg = state.payload?.config || {};
+    const usingDefaultMcpTpl =
+      !cfg.mcpTemplate || cfg.mcpTemplate.trim() === (DEFAULT_MCP_TPL || '[优先使用 MCP: <list>]');
+    const preferOfficialPills = cfg.plainTextInsert !== true && usingDefaultMcpTpl;
+
+    // Primary path (default): paste native Antigravity official pills via Lexical's built-in `J_b` paste handler
+    // Produces genuine `skill-scope-item-pill`, `plugin` pill (with real logos/tooltips), and `textBlock` MCP pills!
+    if (preferOfficialPills) {
+      let pastedOfficial = false;
+      try {
+        pastedOfficial = await applyOfficialPillsInsertion(editorEl, trigger, selectedItems);
+      } catch {
+        pastedOfficial = false;
+      }
+      if (pastedOfficial) {
+        return composed;
+      }
+    }
+
+    // Fallback path: surgical reverse-order DOM Range + selectionchange + execCommand/paste plain-text edits
     let synced = false;
     try {
       synced = await applySurgicalEdits(editorEl, trigger, composed, mcpTemplate);
@@ -693,10 +867,54 @@ export function runtimeFactory(deps, initialPayload) {
     activeTrigger: null,
     dismissedTokenKey: null,
     category: 'recommended',
+    langMode: initialPayload?.config?.translateEnabled === false ? 'en' : 'zh',
+    translationState: initialPayload?.config?.translationState || 'idle',
     activeIndex: 0,
     selectedMap: new Map(), // id -> item
     visibleResults: [],
+    lastRowClick: { id: null, at: 0 },
   };
+
+  const requestedTranslateIds = new Set();
+  let translateReqTimer = null;
+
+  function scheduleRealtimeTranslateForVisible() {
+    try {
+      if (state.langMode !== 'zh') return;
+      if (state.payload?.config?.translateEnabled === false) return;
+      if (typeof win.__agyPickerRequestTranslate !== 'function') return;
+      const missing = [];
+      for (const entry of state.visibleResults) {
+        const it = entry.item;
+        if (!it || it.zhDescription || requestedTranslateIds.has(it.id)) continue;
+        const desc = String(it.description || '');
+        if (/^提供\s*\d+\s*个工具：/.test(desc.trim())) continue;
+        // Skip strings already predominantly Chinese
+        const cjk = (desc.match(/[\u3400-\u9FFF]/g) || []).length;
+        const asc = (desc.match(/[A-Za-z]/g) || []).length;
+        if (asc < 4 || (cjk + asc > 0 && cjk / (cjk + asc) >= 0.35)) continue;
+        missing.push(it.id);
+      }
+      if (missing.length === 0) return;
+      clearTimeout(translateReqTimer);
+      translateReqTimer = setTimeout(() => {
+        translateReqTimer = null;
+        if (state.langMode !== 'zh') return;
+        const toSend = missing.filter((id) => !requestedTranslateIds.has(id)).slice(0, 24);
+        if (toSend.length === 0) return;
+        for (const id of toSend) requestedTranslateIds.add(id);
+        state.translationState = 'loading';
+        if (domRefs.transStatus) domRefs.transStatus.hidden = false;
+        try {
+          win.__agyPickerRequestTranslate(JSON.stringify(toSend));
+        } catch {
+          // Ignore
+        }
+      }, 120);
+    } catch {
+      // Non-fatal
+    }
+  }
 
   function rebuildRanker() {
     state.ranker = createRankerFn(state.payload.items || [], {
@@ -724,38 +942,69 @@ export function runtimeFactory(deps, initialPayload) {
   surface.setAttribute('aria-multiselectable', 'true');
   surface.hidden = true;
 
+  // Unified inline SVGs (consistent stroke weight, zero Unicode glyph icons)
+  const SVG_ICONS = {
+    skill:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="5" height="5" rx="1.4"/><rect x="8.8" y="2.2" width="5" height="5" rx="1.4"/><rect x="2.2" y="8.8" width="5" height="5" rx="1.4"/><path d="M11.3 8.8v5M8.8 11.3h5"/></svg>',
+    mcp:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.8" cy="8" r="1.8"/><circle cx="12.2" cy="4.2" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M5.5 7.2l4.9-2.2M5.5 8.8l4.9 2.2"/></svg>',
+    plugin:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 3.4a1.6 1.6 0 1 1 3.2 0V4.5h2.2a1.2 1.2 0 0 1 1.2 1.2v2.1h-1a1.5 1.5 0 1 0 0 3h1v2.1a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 12.9V10.8h1a1.5 1.5 0 1 0 0-3H3V5.7a1.2 1.2 0 0 1 1.2-1.2h2.2z"/></svg>',
+    close:
+      '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>',
+    check:
+      '<svg viewBox="0 0 12 12" aria-hidden="true"><polyline points="2.2 6.3 5 9.1 9.8 3.2"></polyline></svg>',
+  };
+
   surface.innerHTML = `
     <div class="header">
       <div class="query-box">
-        <span class="slash-glyph">//</span>
-        <span class="context-dot" hidden></span>
-        <span class="query-text is-placeholder"></span>
+        <span class="slash-pill">//</span>
+        <div class="query-meta">
+          <span class="query-text is-placeholder"></span>
+          <span class="context-badge" hidden>草稿推荐</span>
+        </div>
       </div>
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab-btn" data-tab="recommended" role="tab" aria-selected="true">
-          <span>推荐</span><span class="tab-count" data-count="recommended"></span>
-        </button>
-        <button type="button" class="tab-btn" data-tab="skill" role="tab" aria-selected="false">
-          <span>Skill</span><span class="tab-count" data-count="skill"></span>
-        </button>
-        <button type="button" class="tab-btn" data-tab="mcp" role="tab" aria-selected="false">
-          <span>MCP</span><span class="tab-count" data-count="mcp"></span>
-        </button>
+      <div class="header-controls">
+        <span class="trans-status" hidden><span class="trans-spinner"></span><span>翻译中</span></span>
+        <div class="segmented lang-seg" role="group" aria-label="说明语言">
+          <span class="seg-thumb" data-thumb="lang"></span>
+          <button type="button" class="lang-btn" data-lang="zh" aria-pressed="true">中</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <div class="segmented tab-seg" role="tablist" aria-label="能力分类">
+          <span class="seg-thumb" data-thumb="tab"></span>
+          <button type="button" class="tab-btn" data-tab="recommended" role="tab" aria-selected="true">
+            <span>推荐</span><span class="tab-count" data-count="recommended"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="skill" role="tab" aria-selected="false">
+            <span>Skill</span><span class="tab-count" data-count="skill"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="mcp" role="tab" aria-selected="false">
+            <span>MCP</span><span class="tab-count" data-count="mcp"></span>
+          </button>
+        </div>
       </div>
     </div>
+    <div class="col-head" aria-hidden="true">
+      <span class="col-head-check">选</span>
+      <span class="col-head-name">名称与类型</span>
+      <span class="col-head-desc">功能说明</span>
+      <span class="col-head-source">来源</span>
+    </div>
     <ul class="list"></ul>
-    <div class="selected-tray" hidden>
-      <div class="chips"></div>
+    <div class="tray">
+      <div class="tray-left"></div>
       <button type="button" class="apply-btn"></button>
     </div>
     <div class="footer">
       <div class="hints">
         <span class="hint"><kbd>↑</kbd><kbd>↓</kbd>移动</span>
-        <span class="hint"><kbd>Space</kbd>多选</span>
+        <span class="hint"><kbd>Space</kbd>勾选</span>
         <span class="hint"><kbd>Tab</kbd>分类</span>
         <span class="hint"><kbd>Esc</kbd>关闭</span>
       </div>
-      <span class="enter-action"></span>
+      <span class="footer-right">单击多选 · 双击直接插入</span>
     </div>
   `;
 
@@ -774,14 +1023,42 @@ export function runtimeFactory(deps, initialPayload) {
 
   const domRefs = {
     queryText: surface.querySelector('.query-text'),
-    contextDot: surface.querySelector('.context-dot'),
+    contextBadge: surface.querySelector('.context-badge'),
+    transStatus: surface.querySelector('.trans-status'),
     tabBtns: [...surface.querySelectorAll('.tab-btn')],
+    langBtns: [...surface.querySelectorAll('.lang-btn')],
+    tabThumb: surface.querySelector('[data-thumb="tab"]'),
+    langThumb: surface.querySelector('[data-thumb="lang"]'),
+    colHeadDesc: surface.querySelector('.col-head-desc'),
     list: surface.querySelector('.list'),
-    tray: surface.querySelector('.selected-tray'),
-    chips: surface.querySelector('.chips'),
+    trayLeft: surface.querySelector('.tray-left'),
     applyBtn: surface.querySelector('.apply-btn'),
-    enterAction: surface.querySelector('.enter-action'),
+    footerRight: surface.querySelector('.footer-right'),
   };
+
+  function syncSegmentedThumbs() {
+    try {
+      const moveThumb = (thumbEl, activeBtn) => {
+        if (!thumbEl || !activeBtn) return;
+        const left = activeBtn.offsetLeft;
+        const width = activeBtn.offsetWidth;
+        if (width > 0) {
+          thumbEl.style.width = `${width}px`;
+          thumbEl.style.transform = `translate3d(${left}px, 0, 0)`;
+        }
+      };
+      moveThumb(
+        domRefs.tabThumb,
+        domRefs.tabBtns.find((b) => b.dataset.tab === state.category)
+      );
+      moveThumb(
+        domRefs.langThumb,
+        domRefs.langBtns.find((b) => b.dataset.lang === state.langMode)
+      );
+    } catch {
+      // Non-fatal in minimal mock DOM
+    }
+  }
 
   function detectActiveTheme() {
     try {
@@ -856,34 +1133,35 @@ export function runtimeFactory(deps, initialPayload) {
           editorEl.closest('#antigravity\\.agentSidePanelInputBox'))) ||
       editorEl;
     const editorRect = boxContainer.getBoundingClientRect();
-    const refLeft = anchorRect ? Math.max(editorRect.left, anchorRect.left - 16) : editorRect.left;
     const vw = win.innerWidth || 1024;
     const vh = win.innerHeight || 768;
-    const panelWidth = Math.min(500, vw - 24);
-    const left = Math.max(12, Math.min(refLeft, vw - panelWidth - 12));
+    const panelWidth = Math.min(860, vw - 28);
+    // Align cleanly centered above the wider composer box, clamped safely inside viewport
+    const idealLeft = editorRect.left + (editorRect.width - panelWidth) / 2;
+    const left = Math.max(14, Math.min(idealLeft, vw - panelWidth - 14));
 
-    const spaceAbove = editorRect.top - 12;
-    const spaceBelow = vh - editorRect.bottom - 12;
-    const preferAbove = spaceAbove >= 250 || spaceAbove >= spaceBelow;
+    const spaceAbove = editorRect.top - 14;
+    const spaceBelow = vh - editorRect.bottom - 14;
+    const preferAbove = spaceAbove >= 280 || spaceAbove >= spaceBelow;
 
     if (preferAbove) {
-      const bottomPx = Math.max(12, vh - editorRect.top + 8);
+      const bottomPx = Math.max(14, vh - editorRect.top + 10);
       return {
         placement: 'above',
         left: `${Math.round(left)}px`,
         bottom: `${Math.round(bottomPx)}px`,
         top: 'auto',
-        maxHeight: `${Math.max(190, Math.min(410, Math.floor(spaceAbove - 6)))}px`,
+        maxHeight: `${Math.max(260, Math.min(560, Math.floor(spaceAbove - 6)))}px`,
       };
     }
 
-    const topPx = Math.min(vh - 180, editorRect.bottom + 8);
+    const topPx = Math.min(vh - 220, editorRect.bottom + 10);
     return {
       placement: 'below',
       left: `${Math.round(left)}px`,
-      top: `${Math.round(Math.max(12, topPx))}px`,
+      top: `${Math.round(Math.max(14, topPx))}px`,
       bottom: 'auto',
-      maxHeight: `${Math.max(190, Math.min(410, Math.floor(spaceBelow - 6)))}px`,
+      maxHeight: `${Math.max(260, Math.min(560, Math.floor(spaceBelow - 6)))}px`,
     };
   }
 
@@ -895,6 +1173,31 @@ export function runtimeFactory(deps, initialPayload) {
     surface.style.top = pos.top;
     surface.style.bottom = pos.bottom;
     surface.style.maxHeight = pos.maxHeight;
+  }
+
+  function splitSourceParts(sourceLabel) {
+    const raw = String(sourceLabel || '').trim();
+    if (!raw) return { main: '本地', sub: '' };
+    const idx = raw.lastIndexOf(' · ');
+    if (idx !== -1 && /工具/.test(raw.slice(idx + 3))) {
+      return {
+        main: raw.slice(0, idx).replace(/^插件\s*·\s*/, '插件 '),
+        sub: raw.slice(idx + 3),
+      };
+    }
+    return {
+      main: raw.replace(/^插件\s*·\s*/, '插件 '),
+      sub: '',
+    };
+  }
+
+  function resolveItemLogoUrl(item) {
+    if (!item || !item.logoKey) return '';
+    const map = state.payload && state.payload.logoMap;
+    const url = map && typeof map[item.logoKey] === 'string' ? map[item.logoKey] : '';
+    if (!url) return '';
+    if (url.startsWith('data:image/') || url.startsWith('https://')) return url;
+    return '';
   }
 
   function renderUI() {
@@ -912,18 +1215,31 @@ export function runtimeFactory(deps, initialPayload) {
     if (query) {
       domRefs.queryText.textContent = query;
       domRefs.queryText.classList.remove('is-placeholder');
-      domRefs.contextDot.hidden = true;
+      domRefs.contextBadge.hidden = true;
     } else if (cleanedDraft) {
-      domRefs.queryText.textContent = '基于当前草稿智能推荐';
+      domRefs.queryText.textContent = '筛选 Skill 或 MCP';
       domRefs.queryText.classList.add('is-placeholder');
-      domRefs.contextDot.hidden = false;
+      domRefs.contextBadge.hidden = false;
     } else {
-      domRefs.queryText.textContent = '输入关键词筛选 Skill 或 MCP…';
+      domRefs.queryText.textContent = '输入关键词筛选 Skill 或 MCP';
       domRefs.queryText.classList.add('is-placeholder');
-      domRefs.contextDot.hidden = true;
+      domRefs.contextBadge.hidden = true;
     }
 
-    // Compute exact counts per category (without capping badge counts at 80)
+    // Translation indicator
+    if (domRefs.transStatus) {
+      domRefs.transStatus.hidden = !(state.langMode === 'zh' && state.translationState === 'loading');
+    }
+    if (domRefs.colHeadDesc) {
+      domRefs.colHeadDesc.textContent = state.langMode === 'zh' ? '功能说明（中文）' : '功能说明（原文）';
+    }
+
+    // Language buttons
+    for (const btn of domRefs.langBtns) {
+      btn.setAttribute('aria-pressed', btn.dataset.lang === state.langMode ? 'true' : 'false');
+    }
+
+    // Compute exact counts per category
     const countLimit = Math.max(500, (state.payload.items || []).length + 1);
     for (const cat of CATEGORIES) {
       const catResults = state.ranker.rank({
@@ -935,7 +1251,7 @@ export function runtimeFactory(deps, initialPayload) {
         limit: countLimit,
       });
       if (cat === state.category) {
-        state.visibleResults = catResults.slice(0, 36);
+        state.visibleResults = catResults.slice(0, 40);
       }
       const countEl = surface.querySelector(`[data-count="${cat}"]`);
       if (countEl) countEl.textContent = String(catResults.length);
@@ -950,7 +1266,7 @@ export function runtimeFactory(deps, initialPayload) {
       state.activeIndex = Math.max(0, state.visibleResults.length - 1);
     }
 
-    // Candidate rows
+    // Multi-column candidate rows
     if (state.visibleResults.length === 0) {
       const label = CATEGORY_LABELS[state.category] || '能力';
       domRefs.list.innerHTML = `
@@ -965,32 +1281,54 @@ export function runtimeFactory(deps, initialPayload) {
           const isChecked = state.selectedMap.has(item.id);
           const isActive = idx === state.activeIndex;
           const isSkill = item.kind === 'skill';
-          const prefix = isSkill ? '/' : '◈';
-          const kindText = isSkill ? 'Skill' : 'MCP';
+          const isPluginBackedMcp = !isSkill && Boolean(item.pluginPath);
+          const badgeTone = isPluginBackedMcp ? 'plugin' : item.kind;
+          const iconSvg = isSkill
+            ? SVG_ICONS.skill
+            : isPluginBackedMcp
+              ? SVG_ICONS.plugin
+              : SVG_ICONS.mcp;
+          const logoUrl = resolveItemLogoUrl(item);
+          const iconHtml = logoUrl
+            ? `<span class="kind-icon has-logo" data-fallback-kind="${escapeHtml(badgeTone)}"><img src="${escapeHtml(logoUrl)}" alt="" referrerpolicy="no-referrer" decoding="async" /></span>`
+            : `<span class="kind-icon">${iconSvg}</span>`;
+          const kindLabel = isSkill
+            ? 'Skill'
+            : isPluginBackedMcp
+              ? 'Plugin MCP'
+              : 'MCP';
+          const descText =
+            state.langMode === 'zh' && item.zhDescription
+              ? item.zhDescription
+              : item.description || '';
+          const src = splitSourceParts(item.sourceLabel);
+
           return `
             <li class="row"
                 role="option"
                 data-idx="${idx}"
                 data-id="${escapeHtml(item.id)}"
                 data-kind="${escapeHtml(item.kind)}"
+                data-badge-tone="${escapeHtml(badgeTone)}"
                 data-active="${isActive ? 'true' : 'false'}"
                 data-checked="${isChecked ? 'true' : 'false'}"
                 aria-selected="${isChecked ? 'true' : 'false'}">
-              <span class="check" data-action="toggle" data-idx="${idx}">
-                <svg viewBox="0 0 12 12"><polyline points="2.2 6.3 5 9.1 9.8 3.2"></polyline></svg>
-              </span>
-              <div class="row-main">
-                <div class="row-top">
-                  <span class="item-title">
-                    <span class="kind-prefix">${prefix}</span>
-                    <span>${highlightName(item.name, query)}</span>
-                  </span>
-                  <span class="badges">
-                    <span class="badge-source">${escapeHtml(item.sourceLabel || '')}</span>
-                    <span class="badge-kind">${kindText}</span>
-                  </span>
+              <button type="button" class="check-hit" data-action="toggle" data-idx="${idx}" tabindex="-1" aria-label="勾选 ${escapeHtml(item.name)}">
+                <span class="check" aria-hidden="true">${SVG_ICONS.check}</span>
+              </button>
+              <div class="cell-name">
+                ${iconHtml}
+                <div class="name-stack">
+                  <span class="item-name" title="${escapeHtml(item.name)}">${highlightName(item.name, query)}</span>
+                  <span class="item-kind-sub">${kindLabel}</span>
                 </div>
-                <div class="item-desc">${escapeHtml(item.description || '')}</div>
+              </div>
+              <div class="cell-desc" title="${escapeHtml(item.description || '')}">
+                <span class="desc-clamp">${highlightName(descText, query)}<span class="cell-desc-mobile-source">${escapeHtml(src.main)}</span></span>
+              </div>
+              <div class="cell-source">
+                <span class="source-pill" title="${escapeHtml(item.sourceLabel || '')}">${escapeHtml(src.main)}</span>
+                ${src.sub ? `<span class="source-sub">${escapeHtml(src.sub)}</span>` : ''}
               </div>
             </li>
           `;
@@ -1003,31 +1341,41 @@ export function runtimeFactory(deps, initialPayload) {
       }
     }
 
-    // Selected tray
+    // Docked fixed-height tray (prevents vertical layout jump when checking first item!)
     const selectedCount = state.selectedMap.size;
     if (selectedCount > 0) {
-      domRefs.tray.hidden = false;
-      domRefs.chips.innerHTML = [...state.selectedMap.values()]
+      domRefs.trayLeft.innerHTML = [...state.selectedMap.values()]
         .map((item) => {
-          const prefix = item.kind === 'skill' ? '/' : '◈ ';
+          const isPluginMcp = item.kind === 'mcp' && Boolean(item.pluginPath);
+          const tone = isPluginMcp ? 'plugin' : item.kind;
+          const chipLogo = resolveItemLogoUrl(item);
           return `
-            <span class="chip" data-kind="${escapeHtml(item.kind)}" data-remove-id="${escapeHtml(item.id)}" title="点击移除">
-              <span>${prefix}${escapeHtml(item.name)}</span>
-              <span class="chip-x">×</span>
-            </span>
+            <button type="button" class="chip" data-kind="${escapeHtml(item.kind)}" data-badge-tone="${escapeHtml(tone)}" data-remove-id="${escapeHtml(item.id)}" title="点击移除 ${escapeHtml(item.name)}">
+              ${chipLogo ? `<img class="chip-logo" src="${escapeHtml(chipLogo)}" alt="" referrerpolicy="no-referrer" />` : ''}
+              <span>${escapeHtml(item.name)}</span>
+              ${SVG_ICONS.close}
+            </button>
           `;
         })
         .join('');
+      domRefs.applyBtn.disabled = false;
       domRefs.applyBtn.textContent = `插入已选 (${selectedCount}) ↵`;
-      domRefs.enterAction.innerHTML = `<kbd>Enter</kbd> 插入 ${selectedCount} 项`;
+      if (domRefs.footerRight) {
+        domRefs.footerRight.textContent = `Enter 批量插入 ${selectedCount} 项`;
+      }
     } else {
-      domRefs.tray.hidden = true;
-      domRefs.chips.innerHTML = '';
-      domRefs.enterAction.innerHTML =
-        state.visibleResults.length > 0 ? '<kbd>Enter</kbd> 插入当前项' : '';
+      domRefs.trayLeft.innerHTML =
+        '<span class="tray-idle-text">点击方框或条目多选，已选胶囊会固定显示在这里</span>';
+      domRefs.applyBtn.disabled = state.visibleResults.length === 0;
+      domRefs.applyBtn.textContent = '插入当前项 ↵';
+      if (domRefs.footerRight) {
+        domRefs.footerRight.textContent = '单击多选 · 双击直接插入';
+      }
     }
 
     positionSurface();
+    syncSegmentedThumbs();
+    scheduleRealtimeTranslateForVisible();
   }
 
   function openPopup(editorEl, trigger) {
@@ -1047,7 +1395,10 @@ export function runtimeFactory(deps, initialPayload) {
       renderUI();
       const raf = win.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
       raf(() => {
-        if (state.isOpen) surface.dataset.open = 'true';
+        if (state.isOpen) {
+          surface.dataset.open = 'true';
+          syncSegmentedThumbs();
+        }
       });
     } else {
       renderUI();
@@ -1164,6 +1515,28 @@ export function runtimeFactory(deps, initialPayload) {
   const abortController = new AbortController();
   const { signal } = abortController;
 
+  // Graceful fallback to unified inline SVG if any official logo image fails to load offline
+  surface.addEventListener(
+    'error',
+    (e) => {
+      try {
+        const img = e.target;
+        if (!img || img.tagName !== 'IMG') return;
+        const wrap = img.closest('.kind-icon');
+        if (wrap) {
+          const kind = wrap.getAttribute('data-fallback-kind') || 'skill';
+          wrap.classList.remove('has-logo');
+          wrap.innerHTML = SVG_ICONS[kind] || SVG_ICONS.skill;
+        } else {
+          img.remove();
+        }
+      } catch {
+        // Ignore
+      }
+    },
+    { capture: true, signal }
+  );
+
   // Shadow DOM pointer interactions (keep focus inside composer!)
   surface.addEventListener(
     'pointerdown',
@@ -1179,6 +1552,16 @@ export function runtimeFactory(deps, initialPayload) {
       try {
         const target = e.target instanceof win.Element ? e.target : null;
         if (!target) return;
+
+        const langBtn = target.closest('.lang-btn');
+        if (langBtn && langBtn.dataset.lang) {
+          if (langBtn.dataset.lang === 'zh' && state.translationState === 'offline') {
+            requestedTranslateIds.clear();
+          }
+          state.langMode = langBtn.dataset.lang;
+          renderUI();
+          return;
+        }
 
         const tabBtn = target.closest('.tab-btn');
         if (tabBtn && tabBtn.dataset.tab) {
@@ -1202,6 +1585,7 @@ export function runtimeFactory(deps, initialPayload) {
 
         const toggleBox = target.closest('[data-action="toggle"]');
         if (toggleBox) {
+          state.lastRowClick = { id: null, at: 0 };
           toggleIndexSelection(Number(toggleBox.getAttribute('data-idx')));
           return;
         }
@@ -1209,12 +1593,19 @@ export function runtimeFactory(deps, initialPayload) {
         const row = target.closest('.row[data-idx]');
         if (row) {
           const idx = Number(row.getAttribute('data-idx'));
-          if (state.selectedMap.size > 0) {
-            toggleIndexSelection(idx);
-          } else {
+          const entry = state.visibleResults[idx];
+          const now = Date.now();
+          if (entry && state.lastRowClick.id === entry.item.id && now - state.lastRowClick.at < 350) {
+            state.lastRowClick = { id: null, at: 0 };
+            if (!state.selectedMap.has(entry.item.id)) {
+              state.selectedMap.set(entry.item.id, entry.item);
+            }
             state.activeIndex = idx;
             confirmSelection();
+            return;
           }
+          state.lastRowClick = { id: entry ? entry.item.id : null, at: now };
+          toggleIndexSelection(idx);
         }
       } catch {
         closePopup();
@@ -1422,7 +1813,29 @@ export function runtimeFactory(deps, initialPayload) {
           ...(nextPayload.usageMap || {}),
         },
       };
+      if (nextPayload.config && nextPayload.config.translationState) {
+        state.translationState = nextPayload.config.translationState;
+      }
       rebuildRanker();
+      if (state.isOpen) renderUI();
+    },
+    applyTranslations(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      const map = msg.translations || {};
+      let updated = false;
+      const items = state.payload.items || [];
+      for (const item of items) {
+        if (Object.prototype.hasOwnProperty.call(map, item.id) && map[item.id]) {
+          item.zhDescription = map[item.id];
+          updated = true;
+        }
+      }
+      if (msg.translationState) {
+        state.translationState = msg.translationState;
+      }
+      if (updated) {
+        rebuildRanker();
+      }
       if (state.isOpen) renderUI();
     },
     getStatus() {
@@ -1441,6 +1854,9 @@ export function runtimeFactory(deps, initialPayload) {
       evaluateCurrentInputState();
     },
     destroy() {
+      clearTimeout(translateReqTimer);
+      translateReqTimer = null;
+      requestedTranslateIds.clear();
       try {
         closePopup();
       } catch {
@@ -1480,9 +1896,11 @@ export function installPickerRuntimeInWindow(targetWindow, payload) {
         HOST_ID: HOST_ELEMENT_ID,
         NAMESPACE: GLOBAL_NAMESPACE,
         VERSION: RUNTIME_VERSION,
+        DEFAULT_MCP_TPL: DEFAULT_MCP_TEMPLATE,
         SHADOW_CSS: PICKER_SHADOW_STYLES,
         detectTriggerFn: detectSlashTrigger,
         extractDraftFn: extractDraftWithoutTrigger,
+        buildOfficialPillTokensFn: buildOfficialPillTokens,
         composeInsertionFn: composeInsertion,
         createRankerFn: createRanker,
       },
@@ -1567,6 +1985,7 @@ try {
     const strippedText = before && after ? before + " " + after : before + after;
     return { existingMcps, strippedText };
   }
+  ${buildOfficialPillTokens.toString()}
   ${composeInsertion.toString()}
 
   const factory = ${runtimeFactory.toString()};
@@ -1575,9 +1994,11 @@ try {
       HOST_ID: ${JSON.stringify(HOST_ELEMENT_ID)},
       NAMESPACE: ${JSON.stringify(GLOBAL_NAMESPACE)},
       VERSION: ${JSON.stringify(RUNTIME_VERSION)},
+      DEFAULT_MCP_TPL: ${JSON.stringify(DEFAULT_MCP_TEMPLATE)},
       SHADOW_CSS: ${JSON.stringify(PICKER_SHADOW_STYLES)},
       detectTriggerFn: detectSlashTrigger,
       extractDraftFn: extractDraftWithoutTrigger,
+      buildOfficialPillTokensFn: buildOfficialPillTokens,
       composeInsertionFn: composeInsertion,
       createRankerFn: createRanker,
     },

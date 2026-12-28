@@ -4,6 +4,7 @@ import {
   detectSlashTrigger,
   extractDraftWithoutTrigger,
   formatMcpRoutingHint,
+  buildOfficialPillTokens,
   composeInsertion,
 } from '../src/injected/trigger.mjs';
 
@@ -152,4 +153,59 @@ test('composeInsertion handles empty draft and custom MCP templates cleanly', ()
 
   const customTpl = formatMcpRoutingHint(['alpha', 'beta'], '(Use MCP: {list})');
   assert.equal(customTpl, '(Use MCP: alpha, beta)');
+});
+
+test('buildOfficialPillTokens emits native slashCommand, plugin, and textBlock tokens with deduplication', () => {
+  const tokens = buildOfficialPillTokens([
+    { kind: 'skill', name: 'sample-skill', slashInsertable: true },
+    { kind: 'skill', name: '/sample-skill', slashInsertable: true }, // duplicate
+    { kind: 'skill', name: 'auto-only', slashInsertable: false }, // excluded
+    {
+      kind: 'mcp',
+      name: 'docs-srv',
+      pluginName: 'docs-kit',
+      pluginDisplayName: 'Docs Kit',
+      pluginPath: '/opt/plugins/docs-kit',
+      pluginMcpCount: 1,
+    },
+    {
+      kind: 'mcp',
+      name: 'viewer-a',
+      pluginName: 'sci-bundle',
+      pluginDisplayName: 'Sci Bundle',
+      pluginPath: '/opt/plugins/sci-bundle',
+      pluginMcpCount: 2,
+    },
+    {
+      kind: 'mcp',
+      name: 'viewer-b',
+      pluginName: 'sci-bundle',
+      pluginDisplayName: 'Sci Bundle',
+      pluginPath: '/opt/plugins/sci-bundle',
+      pluginMcpCount: 2,
+    },
+    { kind: 'mcp', name: 'standalone-search' },
+    { kind: 'mcp', name: 'exported-srv', exportedSkillName: 'mcp-exported-srv' },
+  ]);
+
+  assert.deepEqual(
+    tokens.map((t) => [t.kind, t.label]),
+    [
+      ['skill', 'sample-skill'],
+      ['plugin', 'Docs Kit'],
+      ['plugin', 'Sci Bundle'],
+      ['mcp', 'MCP: viewer-a'],
+      ['mcp', 'MCP: viewer-b'],
+      ['mcp', 'MCP: standalone-search'],
+      ['skill', 'mcp-exported-srv'],
+    ]
+  );
+
+  assert.equal(tokens[0].markdown, '[sample-skill](slashCommand;sample-skill)');
+  assert.equal(tokens[1].markdown, '[Docs Kit](plugin;/opt/plugins/docs-kit)');
+  assert.equal(
+    tokens[5].markdown,
+    '[MCP: standalone-search](textBlock;label:MCP%3A%20standalone-search:%E4%BC%98%E5%85%88%E4%BD%BF%E7%94%A8%20MCP%20%E6%9C%8D%E5%8A%A1%20standalone-search)'
+  );
+  assert.equal(tokens[6].markdown, '[mcp-exported-srv](slashCommand;mcp-exported-srv)');
 });

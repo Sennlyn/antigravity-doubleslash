@@ -51,7 +51,95 @@ function defaultQueryAgyPluginList() {
   }
 }
 
-function scanSkillsDirectory(skillsRoot, { source, sourceLabel, pluginName = '', homedir, visited }) {
+const ALLOWED_LOGO_MIME = new Map([
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+]);
+
+function sanitizeSvgMarkup(svgText) {
+  return String(svgText || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, '');
+}
+
+/**
+ * Safely resolves an official plugin/skill logo declared in plugin.json or SKILL.md.
+ * - Accepts https:// URLs as-is (no http:// or javascript: schemes).
+ * - Resolves relative local image files strictly within baseDir (no path traversal / symlink escape),
+ *   caps size at 48KB, sanitizes SVG scripts/event attrs, and encodes as data: URI.
+ */
+export function resolveLogoAsset(rawLogo, baseDir, { maxBytes = 48 * 1024 } = {}) {
+  if (typeof rawLogo !== 'string') return '';
+  const trimmed = rawLogo.trim();
+  if (!trimmed) return '';
+
+  if (/^https:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' ? parsed.toString() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  // Reject other URL schemes or absolute paths
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || path.isAbsolute(trimmed)) {
+    return '';
+  }
+  if (!baseDir) return '';
+
+  try {
+    const baseReal = fs.realpathSync(baseDir);
+    const candidate = path.resolve(baseDir, trimmed);
+    if (!fs.existsSync(candidate)) return '';
+    const candidateReal = fs.realpathSync(candidate);
+
+    const rel = path.relative(baseReal, candidateReal);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      return '';
+    }
+
+    const ext = path.extname(candidateReal).toLowerCase();
+    const mime = ALLOWED_LOGO_MIME.get(ext);
+    if (!mime) return '';
+
+    const stat = fs.statSync(candidateReal);
+    if (!stat.isFile() || stat.size === 0 || stat.size > maxBytes) {
+      return '';
+    }
+
+    if (ext === '.svg') {
+      const rawSvg = fs.readFileSync(candidateReal, 'utf8');
+      const safeSvg = sanitizeSvgMarkup(rawSvg);
+      return `data:${mime};base64,${Buffer.from(safeSvg, 'utf8').toString('base64')}`;
+    }
+
+    const buf = fs.readFileSync(candidateReal);
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return '';
+  }
+}
+
+function scanSkillsDirectory(
+  skillsRoot,
+  {
+    source,
+    sourceLabel,
+    pluginName = '',
+    pluginDisplayName = '',
+    pluginPath = '',
+    pluginLogoKey = '',
+    registerLogo = () => '',
+    homedir,
+    visited,
+  }
+) {
   const results = [];
   const subdirs = listSubdirectories(skillsRoot, visited);
   for (const sub of subdirs) {
@@ -74,9 +162,17 @@ function scanSkillsDirectory(skillsRoot, { source, sourceLabel, pluginName = '',
 
     const rawDesc =
       typeof attributes.description === 'string' ? redactInlineSecrets(attributes.description) : '';
-    const summary = extractConciseSummary(rawDesc, redactInlineSecrets(body), 130);
+    const summary = extractConciseSummary(rawDesc, redactInlineSecrets(body), 1200);
 
-    const trimmedFull = rawDesc ? rawDesc.slice(0, 320) : '';
+    let logoKey = pluginLogoKey;
+    if (typeof attributes.logo === 'string' && attributes.logo.trim()) {
+      const resolvedSkillLogo = resolveLogoAsset(attributes.logo, sub.path);
+      if (resolvedSkillLogo) {
+        logoKey = registerLogo(`skill:${cleanName}`, resolvedSkillLogo);
+      }
+    }
+
+    const trimmedFull = rawDesc ? rawDesc.slice(0, 1200) : '';
     results.push({
       id: `skill:${cleanName}`,
       kind: 'skill',
@@ -90,6 +186,10 @@ function scanSkillsDirectory(skillsRoot, { source, sourceLabel, pluginName = '',
       source, // 'workspace' | 'global' | 'plugin'
       sourceLabel,
       pluginName,
+      pluginDisplayName,
+      pluginPath,
+      logoKey,
+      definitionPath: skillMdPath,
       slashInsertable: !disableSlash,
       keywords: [cleanName, pluginName].filter(Boolean),
     });
@@ -140,34 +240,66 @@ export function detectWorkspaceSignals(workspaceDir) {
   return [...signals];
 }
 
+export function loadUserDescriptionOverrides({ dataDir, platform, env, homedir } = {}) {
+  const dir = dataDir || resolveUserDataDir({ platform, env, homedir });
+  const filePath = path.join(dir, 'descriptions.json');
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+        out[k] = redactInlineSecrets(v.trim());
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Discovers all local Skills, Plugins, and MCP servers in read-only mode with full fault tolerance.
  */
 export function discoverCapabilities({
   homedir = os.homedir(),
   workspaceDir = '',
+  dataDir = '',
   queryPluginList = defaultQueryAgyPluginList,
 } = {}) {
   const paths = resolveDiscoveryPaths({ homedir, workspaceDir });
+  const descriptionOverrides = loadUserDescriptionOverrides({ dataDir, homedir });
   const cliPlugins = typeof queryPluginList === 'function' ? queryPluginList() : null;
 
   // Map CLI plugin enabled states by directory basename and manifest name
   const cliPluginState = new Map();
-  const cliMcpServers = new Map();
+  const cliMcpServers = new Map(); // serverName -> { pluginName, pluginPath, pluginDisplayName }
   if (Array.isArray(cliPlugins)) {
     for (const entry of cliPlugins) {
       if (!entry || typeof entry !== 'object') continue;
       const enabled = entry.enabled !== false;
-      if (typeof entry.name === 'string' && entry.name.trim()) {
-        cliPluginState.set(`name:${entry.name.trim()}`, enabled);
+      const pName = typeof entry.name === 'string' ? entry.name.trim() : '';
+      const pPath = typeof entry.path === 'string' ? entry.path.trim() : '';
+      if (pName) {
+        cliPluginState.set(`name:${pName}`, enabled);
       }
-      if (typeof entry.path === 'string' && entry.path.trim()) {
-        cliPluginState.set(`dir:${path.basename(entry.path.trim())}`, enabled);
+      if (pPath) {
+        cliPluginState.set(`dir:${path.basename(pPath)}`, enabled);
       }
       if (enabled && Array.isArray(entry.mcpServers)) {
         for (const serverName of entry.mcpServers) {
           if (typeof serverName === 'string' && serverName.trim()) {
-            cliMcpServers.set(serverName.trim(), typeof entry.name === 'string' ? entry.name : '');
+            const key = serverName.trim();
+            // Prefer non-generic server key; namespace if collided (e.g. two plugins declaring "host")
+            const mapKey = cliMcpServers.has(key) && pName ? `${pName}_${key}` : key;
+            cliMcpServers.set(mapKey, {
+              rawServerName: key,
+              pluginName: pName,
+              pluginPath: pPath,
+              pluginDisplayName: pName,
+              pluginMcpCount: entry.mcpServers.length,
+            });
           }
         }
       }
@@ -176,7 +308,14 @@ export function discoverCapabilities({
 
   const visitedSkillRealpaths = new Set();
   const rawSkills = [];
-  const rawMcpEntries = new Map(); // serverName -> { name, source, sourceLabel, pluginName, description }
+  const rawMcpEntries = new Map(); // serverName -> { name, source, sourceLabel, pluginName, pluginDisplayName, pluginPath, pluginLogoKey, pluginMcpCount, description }
+  const logoMap = {}; // deduplicated logoKey -> https:// URL or safe data:image/... URI
+
+  const registerLogo = (key, logoUrl) => {
+    if (!key || !logoUrl) return '';
+    logoMap[key] = logoUrl;
+    return key;
+  };
 
   const registerMcp = (serverName, info) => {
     if (!serverName) return;
@@ -185,7 +324,17 @@ export function discoverCapabilities({
       rawMcpEntries.set(serverName, info);
     } else {
       if (!existing.description && info.description) existing.description = info.description;
-      if (existing.source === 'metadata' && info.source !== 'metadata') {
+      if (!existing.pluginLogoKey && info.pluginLogoKey) existing.pluginLogoKey = info.pluginLogoKey;
+      if (!existing.pluginPath && info.pluginPath) {
+        existing.pluginPath = info.pluginPath;
+        existing.pluginDisplayName = info.pluginDisplayName || info.pluginName || existing.pluginDisplayName;
+        existing.pluginName = info.pluginName || existing.pluginName;
+        existing.pluginMcpCount = info.pluginMcpCount || existing.pluginMcpCount || 1;
+        if (existing.source === 'global' || existing.source === 'metadata') {
+          existing.source = info.source;
+          existing.sourceLabel = info.sourceLabel;
+        }
+      } else if (existing.source === 'metadata' && info.source !== 'metadata') {
         existing.source = info.source;
         existing.sourceLabel = info.sourceLabel;
         existing.pluginName = info.pluginName || existing.pluginName;
@@ -214,6 +363,11 @@ export function discoverCapabilities({
 
       const pluginName =
         typeof manifest.name === 'string' && manifest.name.trim() ? manifest.name.trim() : pDir.name;
+      const pluginDisplayName =
+        typeof manifest.displayName === 'string' && manifest.displayName.trim()
+          ? manifest.displayName.trim()
+          : pluginName;
+      const pluginPath = pDir.path;
 
       // Determine enabled state
       let enabled = manifest.disabled !== true;
@@ -224,12 +378,23 @@ export function discoverCapabilities({
       }
       if (!enabled) continue;
 
-      const sourceLabel = scope === 'workspace' ? `工作区插件 · ${pluginName}` : `插件 · ${pluginName}`;
+      const resolvedPluginLogo =
+        typeof manifest.logo === 'string' ? resolveLogoAsset(manifest.logo, pDir.path) : '';
+      const pluginLogoKey = resolvedPluginLogo
+        ? registerLogo(`plugin:${scope}:${pluginName}`, resolvedPluginLogo)
+        : '';
+
+      const sourceLabel =
+        scope === 'workspace' ? `工作区插件 · ${pluginDisplayName}` : `插件 · ${pluginDisplayName}`;
 
       const pluginSkills = scanSkillsDirectory(path.join(pDir.path, 'skills'), {
         source: scope === 'workspace' ? 'workspace' : 'plugin',
         sourceLabel,
         pluginName,
+        pluginDisplayName,
+        pluginPath,
+        pluginLogoKey,
+        registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
       });
@@ -241,10 +406,18 @@ export function discoverCapabilities({
         for (const srv of servers) {
           registerMcp(srv.name, {
             name: srv.name,
-            description: srv.description || (typeof manifest.description === 'string' ? extractConciseSummary(redactInlineSecrets(manifest.description), '', 120) : ''),
+            description:
+              srv.description ||
+              (typeof manifest.description === 'string'
+                ? extractConciseSummary(redactInlineSecrets(manifest.description), '', 1000)
+                : ''),
             source: scope === 'workspace' ? 'workspace' : 'plugin',
             sourceLabel,
             pluginName,
+            pluginDisplayName,
+            pluginPath,
+            pluginLogoKey,
+            pluginMcpCount: servers.length,
           });
         }
       }
@@ -257,6 +430,7 @@ export function discoverCapabilities({
       ...scanSkillsDirectory(wsSkillDir, {
         source: 'workspace',
         sourceLabel: '工作区',
+        registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
       })
@@ -274,6 +448,7 @@ export function discoverCapabilities({
       ...scanSkillsDirectory(globalSkillDir, {
         source: 'global',
         sourceLabel: '全局',
+        registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
       })
@@ -309,42 +484,76 @@ export function discoverCapabilities({
   }
 
   // 5. CLI-reported enabled plugin MCP servers
-  for (const [serverName, pluginName] of cliMcpServers.entries()) {
-    registerMcp(serverName, {
-      name: serverName,
+  for (const [serverKey, info] of cliMcpServers.entries()) {
+    const targetName = info.rawServerName && !rawMcpEntries.has(info.rawServerName)
+      ? info.rawServerName
+      : serverKey;
+    registerMcp(targetName, {
+      name: targetName,
       description: '',
-      source: pluginName ? 'plugin' : 'global',
-      sourceLabel: pluginName ? `插件 · ${pluginName}` : '全局',
-      pluginName,
+      source: info.pluginName ? 'plugin' : 'global',
+      sourceLabel: info.pluginDisplayName ? `插件 · ${info.pluginDisplayName}` : '全局',
+      pluginName: info.pluginName || '',
+      pluginDisplayName: info.pluginDisplayName || info.pluginName || '',
+      pluginPath: info.pluginPath || '',
+      pluginMcpCount: info.pluginMcpCount || 1,
     });
   }
 
   // 6. Enrich with ~/.gemini/antigravity/mcp/<serverName>/ tool schemas & instructions.md
+  //    Match both bare `<serverName>` and plugin-namespaced `<pluginName>_<serverName>` directories,
+  //    and avoid registering duplicate standalone entries for already-claimed namespaced dirs.
   const metadataByServer = scanMcpMetadataDirectory(paths.mcpMetadataDir, { homedir });
-  for (const [serverName, meta] of metadataByServer.entries()) {
-    if (!rawMcpEntries.has(serverName) && (meta.tools.length > 0 || meta.instructionsSummary)) {
-      registerMcp(serverName, {
-        name: serverName,
+  const claimedMetadataKeys = new Set();
+
+  for (const [serverName, entry] of rawMcpEntries.entries()) {
+    const namespacedKey = entry.pluginName ? `${entry.pluginName}_${serverName}` : '';
+    if (namespacedKey && metadataByServer.has(namespacedKey)) {
+      claimedMetadataKeys.add(namespacedKey);
+    } else if (metadataByServer.has(serverName)) {
+      claimedMetadataKeys.add(serverName);
+    }
+  }
+
+  for (const [metaKey, meta] of metadataByServer.entries()) {
+    if (claimedMetadataKeys.has(metaKey)) continue;
+    if (!rawMcpEntries.has(metaKey) && (meta.tools.length > 0 || meta.instructionsSummary)) {
+      registerMcp(metaKey, {
+        name: metaKey,
         description: meta.instructionsSummary,
         source: 'metadata',
         sourceLabel: '本地 MCP',
         pluginName: '',
+        pluginDisplayName: '',
+        pluginPath: '',
+        pluginMcpCount: 0,
       });
+    }
+  }
+
+  // Apply optional user-local official descriptions override to skills (e.g. from ~/.local/share/agy-slash-multi-picker/descriptions.json)
+  for (const s of skills) {
+    if (descriptionOverrides[s.id]) {
+      s.description = descriptionOverrides[s.id];
     }
   }
 
   const mcps = [];
   for (const [serverName, entry] of rawMcpEntries.entries()) {
-    const meta = metadataByServer.get(serverName);
+    const namespacedKey = entry.pluginName ? `${entry.pluginName}_${serverName}` : '';
+    const meta =
+      (namespacedKey && metadataByServer.get(namespacedKey)) ||
+      metadataByServer.get(serverName) ||
+      null;
     const tools = meta ? meta.tools : [];
     const toolNames = tools.map((t) => t.name);
-    const toolPreview = toolNames.slice(0, 4).join(', ');
-    let summary = entry.description || (meta ? meta.instructionsSummary : '');
+    const toolListText = toolNames.join(', ');
+    const overrideDesc =
+      descriptionOverrides[`mcp:${serverName}`] ||
+      (namespacedKey ? descriptionOverrides[`mcp:${namespacedKey}`] : '');
+    let summary = overrideDesc || entry.description || (meta ? meta.instructionsSummary : '');
     if (!summary && tools.length > 0) {
-      const firstToolWithSummary = tools.find((t) => t.summary);
-      summary = firstToolWithSummary
-        ? `${tools.length} 个工具（${toolPreview}${tools.length > 4 ? '…' : ''}）：${firstToolWithSummary.summary}`
-        : `提供 ${tools.length} 个 MCP 工具：${toolPreview}${tools.length > 4 ? '…' : ''}`;
+      summary = `提供 ${tools.length} 个工具：${toolListText}`;
     }
     if (!summary) {
       summary = `MCP 服务 ${serverName}`;
@@ -356,24 +565,28 @@ export function discoverCapabilities({
     );
 
     const toolDescCorpus = tools
-      .slice(0, 25)
+      .slice(0, 30)
       .map((t) => `${t.name} ${t.summary}`)
       .join(' ');
 
-    const cleanSummary = extractConciseSummary(summary, '', 130);
+    const cleanSummary = extractConciseSummary(summary, '', 1200);
     mcps.push({
       id: `mcp:${serverName}`,
       kind: 'mcp',
       name: serverName,
       displayName: serverName,
       description: cleanSummary,
-      fullDescription: toolDescCorpus.trim().slice(0, 360),
+      fullDescription: toolDescCorpus.trim().slice(0, 800),
       source: entry.source === 'metadata' ? 'global' : entry.source,
       sourceLabel:
         tools.length > 0 ? `${entry.sourceLabel} · ${tools.length} 工具` : entry.sourceLabel,
       pluginName: entry.pluginName || '',
+      pluginDisplayName: entry.pluginDisplayName || '',
+      pluginPath: entry.pluginPath || '',
+      pluginMcpCount: entry.pluginMcpCount || 0,
+      logoKey: entry.pluginLogoKey || '',
       toolCount: tools.length,
-      keywords: [serverName, entry.pluginName, ...toolNames.slice(0, 30)].filter(Boolean),
+      keywords: [serverName, entry.pluginName, entry.pluginDisplayName, ...toolNames.slice(0, 30)].filter(Boolean),
       exportedSkillName: matchingExportedSkill ? matchingExportedSkill.name : '',
       slashInsertable: true,
     });
@@ -388,12 +601,14 @@ export function discoverCapabilities({
     items: [...skills, ...mcps],
     skills,
     mcps,
+    logoMap,
     workspaceSignals,
     stats: {
       totalSkills: skills.length,
       slashSkills: skills.filter((s) => s.slashInsertable).length,
       autoOnlySkills: skills.filter((s) => !s.slashInsertable).length,
       totalMcps: mcps.length,
+      officialLogoCount: Object.keys(logoMap).length,
       usedCliPluginList: Array.isArray(cliPlugins),
     },
   };

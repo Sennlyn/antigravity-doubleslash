@@ -8,7 +8,7 @@
 2. **零侵入客户端与配置**：
    - 不修改 Antigravity 安装目录（如 macOS `/Applications/Antigravity.app`、`app.asar` 及代码签名）。
    - 对 `~/.gemini/config/` 与 `~/.gemini/antigravity/mcp/` 仅做只读扫描；禁止读取或修改 `~/.gemini/config/config.json`；解析 `mcp_config.json` 时自动剥离 `env`、`headers`、`token`、`key`、`args` 等凭据字段。
-   - 推荐与检索 100% 本地离线执行（中英双语 BM25 + 前缀/子串匹配 + 本地使用频率加权），不联网、不消耗模型 Token。
+   - **受控外部能力（零模型 Token）**：默认启用实时按需谷歌翻译（在 `start` 常驻守护模式下，打开面板或筛选列表时对当前可见的未缓存英文条目通过 `POST` 请求实时补译并流式回填；仅发送已脱敏的英文功能说明，绝不发送 `env`/`headers`/`token`/`config.json` 或聊天草稿），结果永久缓存至 `~/.local/share/agy-slash-multi-picker/translations-zh.json`，断网自动回退原文；面板完整展示说明全文，不再做两行截断或省略号裁剪。同时支持在用户本地数据目录放置可选的 `descriptions.json`（键为 `skill:<name>` 或 `mcp:<server>`）以覆盖官方/自定义中文说明。面板优先展示插件 `plugin.json` / Skill 声明的官方图标（本地 `.svg`/`.png` 经安全校验后转为 `data:` URI 去重下发，`https://` 官方图标加载失败自动回退内置 SVG）。若需严格 100% 离线，可传 `--no-translate`（或设环境变量 `AGY_NO_TRANSLATE=1`），面板内也提供 `中 / EN` 实时切换开关。
 3. **`--remote-debugging-port` 本地安全边界**：
    - 本工具通过独立启动脚本传入 `--remote-debugging-port`（默认 `9223`，强制仅绑定回环地址 `127.0.0.1`，拒绝 `0.0.0.0` 或外部地址）。
    - **风险提示**：开启本地调试端口期间，本机当前系统用户权限下的其他本地进程在理论上也可连接 `127.0.0.1:<port>` 访问渲染器调试接口。使用完毕后若无需继续使用，可按下方「卸载与恢复默认状态」退出并正常重开 Antigravity。
@@ -79,9 +79,16 @@ node ./src/cli.mjs doctor
   - `Tab` / `Shift + Tab`：在 `推荐`、`Skill`、`MCP` 三个分类间切换
   - `Enter`：若已用 `Space` 勾选多项则一次性插入全部已选项；若未勾选则直接插入当前高亮项
   - `Esc` 或再敲一个 `/`（即 `///`）：立即关闭弹窗并保留普通文本
-- **插入位置与编辑器同步**：
-  - **Skill**：自动清除触发位置的 `//<query>`，并将所选 Skill 统一前置到输入框最开头（如 `/skill-a /skill-b 原有草稿`），自动去重且保留行内已有的 `@` 引用胶囊。
-  - **MCP**：在消息末尾追加或合并显式路由提示（默认 `[优先使用 MCP: server-a, server-b]`）；若对应 MCP 已导出为 `/` Skill 则按 Skill 前置插入。
+- **鼠标操作**：
+  - 单击左侧复选框区域或条目任意位置：勾选 / 取消勾选（保持弹窗打开，可连续多选）
+  - 点击底部 `插入已选 (N) ↵` 按钮（或按 `Enter`）：一次性插入全部已选项
+  - 双击任意条目：直接插入该项并关闭弹窗
+- **插入位置与编辑器同步（默认官方胶囊格式）**：
+  - 默认通过 Antigravity 内置粘贴解析器直接生成原生 `contextScopeItemMention` 胶囊，自动附带官方图标、悬浮提示与跳转链接：
+    - **Skill**（全局/工作区/插件技能）：插入官方 `skill-scope-item-pill`（链接至对应 `SKILL.md`）。
+    - **插件托管的 MCP**：插入官方 `plugin` 胶囊（使用插件自身 Logo）；同一插件含多个不同 MCP 服务时额外附带子服务 `textBlock` 胶囊消歧。
+    - **独立 MCP 服务**：官方没有独立的 `mcpServer` 胶囊类型，采用与客户端内置 `MCP App:` 一致的 `textBlock` 胶囊（展示为 `MCP: <server>`，内部携带 `优先使用 MCP 服务 <server>` 提示文本）。
+  - 自动清除触发位置的 `//<query>`，多选胶囊前置排列并自动去重；若需退回纯文本 `/skill-a` 与 `[优先使用 MCP: ...]`，传 `--plain-text` 或自定义 `--mcp-template` 即可。
 
 ## CLI 命令与参数
 
@@ -94,6 +101,7 @@ node ./src/cli.mjs [command] [options]
   doctor     运行完整自检报告
   detach     在线一键卸载：移除所有主窗口内的 Shadow DOM 宿主节点与事件监听
   index      只读打印当前扫描到的 Skills 与脱敏后的 MCP 服务列表
+  translate  预热/刷新 Skill 与 MCP 说明的谷歌中文翻译缓存
 
 常用参数 / 环境变量:
   -p, --port <port>          本地 CDP 端口 (默认 9223，环境变量 AGY_CDP_PORT)
@@ -101,10 +109,12 @@ node ./src/cli.mjs [command] [options]
                              (默认 "[优先使用 MCP: <list>]"，环境变量 AGY_MCP_TEMPLATE)
   -w, --workspace <path>     可选：附加扫描指定工作区下的 .agents/skills 与工程特征
       --include-auto-skills  包含标记了 disable-slash-command: true 的技能
+      --plain-text           插入纯文本 /skill 与 MCP 提示（关闭默认官方胶囊格式）
+      --no-translate         禁用谷歌翻译联网请求（严格保持 100% 本地离线）
       --json                 输出结构化 JSON（适用于 doctor / index / detach）
 ```
 
-本地使用频率统计默认保存在操作系统用户标准数据目录（优先 `$XDG_DATA_HOME/agy-slash-multi-picker/usage.json`，macOS/Linux 默认回退 `~/.local/share/agy-slash-multi-picker/usage.json`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\usage.json`），不写入项目目录或客户端安装目录。
+本地使用频率统计、翻译缓存与可选说明覆盖默认保存在操作系统用户标准数据目录（优先 `$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 默认回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`，包含 `usage.json`、`translations-zh.json` 与可选 `descriptions.json`），不写入项目目录或客户端安装目录。注：实时按需翻译依赖 `start` 常驻守护模式保持 CDP 绑定存活；单次 `attach` 模式仅加载已有本地缓存。
 
 ## 卸载与恢复默认状态
 

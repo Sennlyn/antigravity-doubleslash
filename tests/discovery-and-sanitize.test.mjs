@@ -4,8 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertAllowedReadPath, safeReadTextFile } from '../src/discovery/paths.mjs';
-import { parseJsonc, parseSkillFrontmatter } from '../src/discovery/frontmatter.mjs';
-import { discoverCapabilities, UsageStore } from '../src/discovery/scanner.mjs';
+import { parseJsonc, parseSkillFrontmatter, extractConciseSummary } from '../src/discovery/frontmatter.mjs';
+import {
+  discoverCapabilities,
+  loadUserDescriptionOverrides,
+  resolveLogoAsset,
+  UsageStore,
+} from '../src/discovery/scanner.mjs';
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'agy-picker-discovery-'));
@@ -240,6 +245,43 @@ test('discoverCapabilities degrades cleanly to empty catalog when user has zero 
   assert.equal(catalog.stats.totalMcps, 0);
 });
 
+test('resolveLogoAsset allows https URLs and sanitized local images, rejects traversal and unsafe schemes', (t) => {
+  const dir = makeTempDir();
+  const outsideDir = makeTempDir();
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  });
+
+  // Safe https URL allowed; http and javascript rejected
+  assert.equal(resolveLogoAsset('https://example.com/logo.svg', dir), 'https://example.com/logo.svg');
+  assert.equal(resolveLogoAsset('http://example.com/logo.svg', dir), '');
+  assert.equal(resolveLogoAsset('javascript:alert(1)', dir), '');
+  assert.equal(resolveLogoAsset('/etc/passwd', dir), '');
+
+  // Local SVG sanitized (scripts & event handlers stripped) and encoded as base64 data URI
+  const assetsDir = path.join(dir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(assetsDir, 'icon.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>evil()</script><circle cx="8" cy="8" r="6"/></svg>',
+    'utf8'
+  );
+  const dataUri = resolveLogoAsset('assets/icon.svg', dir);
+  assert.ok(dataUri.startsWith('data:image/svg+xml;base64,'));
+  const decoded = Buffer.from(dataUri.split(',')[1], 'base64').toString('utf8');
+  assert.ok(!decoded.includes('<script'));
+  assert.ok(!decoded.includes('onload='));
+  assert.ok(decoded.includes('<circle'));
+
+  // Traversal outside plugin directory MUST be rejected
+  fs.writeFileSync(path.join(outsideDir, 'escape.svg'), '<svg/>', 'utf8');
+  assert.equal(
+    resolveLogoAsset(path.relative(dir, path.join(outsideDir, 'escape.svg')), dir),
+    ''
+  );
+});
+
 test('UsageStore persists selection frequency and survives corrupt files', (t) => {
   const dataDir = makeTempDir();
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
@@ -257,4 +299,50 @@ test('UsageStore persists selection frequency and survives corrupt files', (t) =
   fs.writeFileSync(path.join(dataDir, 'usage.json'), '{broken', 'utf8');
   const storeRecovered = new UsageStore({ dataDir });
   assert.deepEqual(storeRecovered.load(), {});
+});
+
+test('extractConciseSummary keeps full multi-sentence descriptions and user descriptions.json overrides safely', (t) => {
+  const fakeHome = makeTempDir();
+  const dataDir = makeTempDir();
+  t.after(() => {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const longDesc =
+    'This skill coordinates multi-step repository verification with strict safety boundaries. It parses schemas cleanly, avoids truncating relevant guidance at 130 characters, and emits structured diagnostic summaries for reviewers.';
+  const kept = extractConciseSummary(longDesc);
+  assert.equal(kept, longDesc);
+  assert.ok(!kept.includes('…'));
+
+  // Missing or corrupt descriptions.json degrades cleanly
+  assert.deepEqual(loadUserDescriptionOverrides({ dataDir }), {});
+  fs.writeFileSync(path.join(dataDir, 'descriptions.json'), '{invalid', 'utf8');
+  assert.deepEqual(loadUserDescriptionOverrides({ dataDir }), {});
+
+  // Valid override applies and redacts inline credentials
+  const mcpDir = path.join(fakeHome, '.gemini', 'antigravity', 'mcp', 'sample-srv');
+  fs.mkdirSync(mcpDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(mcpDir, 'run_task.json'),
+    JSON.stringify({ name: 'run_task', description: 'Run a task.' }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(dataDir, 'descriptions.json'),
+    JSON.stringify({
+      'mcp:sample-srv': '官方示例服务说明 Bearer secret_token_should_redact_123',
+    }),
+    'utf8'
+  );
+
+  const catalog = discoverCapabilities({
+    homedir: fakeHome,
+    dataDir,
+    queryPluginList: () => null,
+  });
+  const srv = catalog.mcps.find((m) => m.name === 'sample-srv');
+  assert.ok(srv);
+  assert.equal(srv.description, '官方示例服务说明 [REDACTED]');
+  assert.ok(!srv.description.includes('secret_token_should_redact'));
 });

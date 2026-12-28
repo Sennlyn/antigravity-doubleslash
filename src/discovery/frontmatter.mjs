@@ -208,17 +208,42 @@ export function parseSkillFrontmatter(markdown) {
   return { attributes, body };
 }
 
-export function extractConciseSummary(description, fallbackBody = '', maxLength = 120) {
+export function extractConciseSummary(description, fallbackBody = '', maxLength = 1200) {
   let source = typeof description === 'string' ? description.trim() : '';
   if (!source && typeof fallbackBody === 'string') {
     const bodyLines = fallbackBody
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#') && !l.startsWith('```') && !l.startsWith('<!--'));
-    source = bodyLines[0] || '';
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('```') && !l.startsWith('<!--') && !l.startsWith('---'));
+    // Join opening paragraph lines for fuller context instead of stopping at one short line
+    const paraLines = [];
+    for (const line of bodyLines) {
+      if (line.startsWith('|') || line.startsWith('- ') || line.startsWith('* ')) {
+        if (paraLines.length > 0) break;
+        continue;
+      }
+      paraLines.push(line.replace(/\*\*/g, '').replace(/`/g, ''));
+      if (paraLines.join(' ').length >= 260) break;
+    }
+    source = paraLines.join(' ') || bodyLines[0] || '';
   }
   source = source.replace(/\s+/g, ' ').trim();
   if (!source) return '';
   if (source.length <= maxLength) return source;
-  return source.slice(0, maxLength - 1).trimEnd() + '…';
+  // Prefer cutting at a clean sentence boundary rather than mid-word
+  const window = source.slice(0, maxLength);
+  const lastSentenceEnd = Math.max(
+    window.lastIndexOf('。'),
+    window.lastIndexOf('. '),
+    window.lastIndexOf('! '),
+    window.lastIndexOf('? ')
+  );
+  if (lastSentenceEnd > maxLength * 0.5) {
+    return window.slice(0, lastSentenceEnd + 1).trim();
+  }
+  const lastSpace = window.lastIndexOf(' ');
+  if (lastSpace > maxLength * 0.7) {
+    return window.slice(0, lastSpace).trimEnd() + '…';
+  }
+  return window.trimEnd() + '…';
 }

@@ -64,7 +64,7 @@ export function extractSafeMcpServersFromConfigText(rawText) {
         : '';
     results.push({
       name: trimmedName,
-      description: extractConciseSummary(rawDesc, '', 140),
+      description: extractConciseSummary(rawDesc, '', 1200),
     });
   }
   return results;
@@ -114,7 +114,7 @@ export function scanMcpMetadataDirectory(mcpMetadataDir, { homedir } = {}) {
       if (file.name === 'instructions.md') {
         const md = safeReadTextFile(fullPath, { homedir, maxBytes: 128 * 1024 });
         if (md) {
-          instructionsSummary = extractConciseSummary('', redactInlineSecrets(md), 140);
+          instructionsSummary = extractConciseSummary('', redactInlineSecrets(md), 800);
         }
         continue;
       }
@@ -135,7 +135,7 @@ export function scanMcpMetadataDirectory(mcpMetadataDir, { homedir } = {}) {
             : '';
         tools.push({
           name: toolName,
-          summary: extractConciseSummary(firstLine, '', 90),
+          summary: extractConciseSummary(firstLine, '', 360),
         });
       } catch {
         // Ignore corrupt schema file cleanly

@@ -72,6 +72,8 @@ export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
     host: env.AGY_CDP_HOST || DEFAULT_CDP_HOST,
     port: parsePort(env.AGY_CDP_PORT, DEFAULT_CDP_PORT),
     mcpTemplate: env.AGY_MCP_TEMPLATE || DEFAULT_MCP_TEMPLATE,
+    plainTextInsert: env.AGY_PLAIN_TEXT === '1' || env.AGY_PLAIN_TEXT === 'true',
+    translateEnabled: env.AGY_NO_TRANSLATE !== '1' && env.AGY_NO_TRANSLATE !== 'true',
     workspace: env.AGY_PICKER_WORKSPACE ? path.resolve(env.AGY_PICKER_WORKSPACE) : '',
     pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
     includeAutoSkills: false,
@@ -87,6 +89,12 @@ export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
       options.json = true;
     } else if (token === '--include-auto-skills') {
       options.includeAutoSkills = true;
+    } else if (token === '--plain-text') {
+      options.plainTextInsert = true;
+    } else if (token === '--no-translate') {
+      options.translateEnabled = false;
+    } else if (token === '--translate') {
+      options.translateEnabled = true;
     } else if (token === '--once') {
       options.command = 'attach';
     } else if (token === '--port' || token === '-p') {

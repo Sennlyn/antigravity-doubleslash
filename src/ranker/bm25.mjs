@@ -105,7 +105,7 @@ export function scoreQueryFilter(item, rawQuery) {
 
   const nameLower = (item.name || '').toLowerCase();
   const displayLower = (item.displayName || '').toLowerCase();
-  const descLower = `${item.description || ''} ${item.fullDescription || ''}`.toLowerCase();
+  const descLower = `${item.zhDescription || ''} ${item.description || ''} ${item.fullDescription || ''}`.toLowerCase();
   const keywordJoined = Array.isArray(item.keywords) ? item.keywords.join(' ').toLowerCase() : '';
 
   if (nameLower === q) return 120;
@@ -166,7 +166,7 @@ export function createRanker(
     const nameTokens = tokenizeBilingual(item.name || '', { dropStopwords: false });
     const kwTokens = tokenizeBilingual((item.keywords || []).join(' '), { dropStopwords: false });
     const descTokens = tokenizeBilingual(
-      `${item.description || ''} ${item.fullDescription || ''}`,
+      `${item.zhDescription || ''} ${item.description || ''} ${item.fullDescription || ''}`,
       {
         dropStopwords: true,
       }

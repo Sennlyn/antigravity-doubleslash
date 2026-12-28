@@ -1,6 +1,6 @@
 {
   "name": "antigravity-doubleslash",
-  "version": "0.1.2",
+  "version": "0.4.0",
   "description": "DoubleSlash — Zero-intrusion local CDP companion tool for Antigravity Desktop: inline // multi-select recommender for Skills and MCP servers.",
   "type": "module",
   "license": "MIT",
