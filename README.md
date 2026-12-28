@@ -18,7 +18,30 @@
 - **Node.js `>= 18.0.0`**（纯原生 ESM 实现，**零第三方依赖**，下载或克隆仓库后无需执行 `npm install` 即可直接运行）。
 - **Google Antigravity 桌面端**（支持 macOS；核心 Node 代码跨平台，附带 Windows PowerShell 与 Linux 启动脚本扩展位）。
 
-## 快速开始
+## macOS 菜单栏应用（`DoubleSlash.app`）
+
+如果你希望以桌面应用形态使用（无需每次开终端敲命令），仓库 `apps/macos/` 提供零第三方依赖的原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，体积约 `1.6 MB`）：
+
+```bash
+# 构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
+./apps/macos/build.sh
+
+# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-<version>-arm64.dmg）
+./apps/macos/build.sh --dmg
+
+# 构建并安装到 /Applications/DoubleSlash.app
+./apps/macos/build.sh --install
+```
+
+- 应用内置了零依赖的 `src/` 引擎副本，但仍依赖本机已安装 **Node.js `>= 18`**（自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
+- 检测到 Antigravity 以普通模式运行时，菜单栏面板会提示并等待你点击**「重启 Antigravity 并启用」**，不会未经确认强行关闭对话窗口；退出 `DoubleSlash` 时自动卸载页面注入并保留 Antigravity 继续运行。
+- 当前采用本地 **Ad-hoc 签名**（未走付费 Apple Developer ID 公证）。他人下载 `.dmg` 拖入「应用程序」后，若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：
+  ```bash
+  xattr -cr /Applications/DoubleSlash.app
+  ```
+- **客观边界**：应用依然通过 `--remote-debugging-port`（仅绑定 `127.0.0.1`）挂载，不修改 `/Applications/Antigravity.app` 或 `~/.gemini/config/config.json`。
+
+## CLI 快速开始
 
 ### 0. 获取仓库（零依赖，无需 `npm install`）
 
@@ -64,6 +87,10 @@ node ./src/cli.mjs start
 ```bash
 node ./src/cli.mjs doctor
 ```
+
+- **两档智能推荐模式（面板内 `本地 / AI` 实时切换）**：
+  - **本地增强模式（默认 · 零联网 · 零 Token）**：中英双语 BM25 + 通用领域意图同义词扩展（例如输入“页面样式太丑”也能匹配前端 UI/CSS 类英语技能）+ 网页链接线索 + 插件多样性去重 + 规则降噪，并标注匹配依据。
+  - **AI 智能推荐模式（可选 · 主动开启）**：输入 `//` 时先 0ms 秒出本地增强结果，再异步调用你配置的 **Ollama（本机免费）/ OpenAI 兼容（DeepSeek、SiliconFlow、OpenRouter 等）/ Gemini / Anthropic** 接口，结合当前草稿、工作区信号与已附着胶囊生成更贴合本回合的推荐及简短理由；超时或异常自动回退本地，聊天草稿仅存内存 LRU 不落盘。远程接口强制 HTTPS，API Key 仅存 **macOS 钥匙串**（CLI 下通过环境变量 `AGY_AI_API_KEY` 传入），绝不外发 `config.json`、MCP 凭据或私有规则正文。
 
 ## 交互与插入规则
 

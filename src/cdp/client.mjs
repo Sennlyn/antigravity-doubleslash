@@ -16,6 +16,8 @@ import {
   translateMissingDescriptions,
 } from '../discovery/translator.mjs';
 import { resolveDiscoveryPaths } from '../discovery/paths.mjs';
+import { createRanker } from '../ranker/bm25.mjs';
+import { AiRecommender, resolveAiConfig } from '../ranker/ai-recommender.mjs';
 
 export function fetchCdpJson(host, port, endpointPath, { timeoutMs = 2500 } = {}) {
   assertLoopbackHost(host);
@@ -198,7 +200,13 @@ export async function probeHubWindowTarget(session) {
 export async function attachSessionToHubTarget(
   target,
   payload,
-  { onUsageSelection = null, onRequestTranslate = null, keepAlive = true } = {}
+  {
+    onUsageSelection = null,
+    onRequestTranslate = null,
+    onRequestAiRecommend = null,
+    onSetRecommendMode = null,
+    keepAlive = true,
+  } = {}
 ) {
   const session = new CdpSession(target.webSocketDebuggerUrl);
   await session.connect();
@@ -213,19 +221,26 @@ export async function attachSessionToHubTarget(
     await session.send('Page.enable');
     await session.send('Runtime.enable');
 
-    if (keepAlive && (typeof onUsageSelection === 'function' || typeof onRequestTranslate === 'function')) {
-      if (typeof onUsageSelection === 'function') {
-        try {
-          await session.send('Runtime.addBinding', { name: '__agyPickerRecordUsage' });
-        } catch {
-          // Already registered
-        }
-      }
-      if (typeof onRequestTranslate === 'function') {
-        try {
-          await session.send('Runtime.addBinding', { name: '__agyPickerRequestTranslate' });
-        } catch {
-          // Already registered
+    const hasBindings =
+      typeof onUsageSelection === 'function' ||
+      typeof onRequestTranslate === 'function' ||
+      typeof onRequestAiRecommend === 'function' ||
+      typeof onSetRecommendMode === 'function';
+
+    if (keepAlive && hasBindings) {
+      const bindNames = [
+        [onUsageSelection, '__agyPickerRecordUsage'],
+        [onRequestTranslate, '__agyPickerRequestTranslate'],
+        [onRequestAiRecommend, '__agyPickerRequestAiRecommend'],
+        [onSetRecommendMode, '__agyPickerSetRecommendMode'],
+      ];
+      for (const [handler, name] of bindNames) {
+        if (typeof handler === 'function') {
+          try {
+            await session.send('Runtime.addBinding', { name });
+          } catch {
+            // Already registered
+          }
         }
       }
       session.on('Runtime.bindingCalled', (params) => {
@@ -244,6 +259,26 @@ export async function attachSessionToHubTarget(
           try {
             const ids = JSON.parse(params.payload);
             if (Array.isArray(ids)) onRequestTranslate(ids);
+          } catch {
+            // Ignore malformed payload
+          }
+        } else if (
+          params.name === '__agyPickerRequestAiRecommend' &&
+          typeof onRequestAiRecommend === 'function'
+        ) {
+          try {
+            const req = JSON.parse(params.payload);
+            if (req && typeof req === 'object') onRequestAiRecommend(req);
+          } catch {
+            // Ignore malformed payload
+          }
+        } else if (
+          params.name === '__agyPickerSetRecommendMode' &&
+          typeof onSetRecommendMode === 'function'
+        ) {
+          try {
+            const req = JSON.parse(params.payload);
+            if (req && typeof req.mode === 'string') onSetRecommendMode(req.mode);
           } catch {
             // Ignore malformed payload
           }
@@ -345,6 +380,8 @@ export class PickerDaemon {
     this.translationStore = new TranslationStore();
     this.translationStore.load();
     this.catalog = null;
+    this.catalogVersion = String(Date.now());
+    this.aiRecommender = new AiRecommender();
     this.activeSessions = new Map(); // targetId -> { session, scriptIdentifier, safeUrl }
     this.watchers = [];
     this.pollTimer = null;
@@ -366,6 +403,7 @@ export class PickerDaemon {
         this.translationState = 'disabled';
       }
     }
+    const aiCfg = resolveAiConfig(this.options);
     return {
       items: this.catalog.items,
       logoMap: this.catalog.logoMap || {},
@@ -376,9 +414,88 @@ export class PickerDaemon {
         includeAutoSkills: Boolean(this.options.includeAutoSkills),
         plainTextInsert: Boolean(this.options.plainTextInsert),
         translateEnabled: this.options.translateEnabled !== false,
+        defaultLang: this.options.defaultLang === 'en' ? 'en' : 'zh',
         translationState: this.translationState,
+        recommendMode: this.options.recommendMode === 'ai' ? 'ai' : 'local',
+        aiConfigured: aiCfg.configured,
+        aiProvider: aiCfg.provider,
+        aiModel: aiCfg.model,
+        aiStatusReason: aiCfg.statusReason || '',
       },
     };
+  }
+
+  async broadcastAiRecommendations(msg) {
+    for (const [targetId, entry] of this.activeSessions.entries()) {
+      if (entry.session.closed) {
+        this.activeSessions.delete(targetId);
+        continue;
+      }
+      try {
+        await entry.session.send('Runtime.evaluate', {
+          expression: `window.${GLOBAL_NAMESPACE} && window.${GLOBAL_NAMESPACE}.applyAiRecommendations && window.${GLOBAL_NAMESPACE}.applyAiRecommendations(${JSON.stringify(msg)})`,
+          returnByValue: true,
+        });
+      } catch {
+        // Ignore transient disconnect
+      }
+    }
+  }
+
+  handleAiRecommendRequest(req = {}) {
+    if (this.stopped || !this.catalog) return Promise.resolve();
+    const draftKey = typeof req.draftKey === 'string' ? req.draftKey : '';
+    const draftText = typeof req.draftText === 'string' ? req.draftText : '';
+    const attachedIds = Array.isArray(req.attachedIds) ? req.attachedIds : [];
+    if (!draftKey || draftText.trim().length < 3) return Promise.resolve();
+
+    const usageSnapshot = this.usageStore.getSnapshot();
+    const topUsedIds = Object.entries(usageSnapshot)
+      .map(([id, v]) => [id, typeof v === 'number' ? v : v?.count || 0])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([id]) => id);
+
+    const ranker = createRanker(this.catalog.items || [], {
+      workspaceSignals: this.catalog.workspaceSignals || [],
+      usageMap: usageSnapshot,
+    });
+
+    return this.aiRecommender
+      .recommend({
+        options: this.options,
+        draftText,
+        items: this.catalog.items || [],
+        ranker,
+        workspaceSignals: this.catalog.workspaceSignals || [],
+        attachedIds,
+        topUsedIds,
+        catalogVersion: this.catalogVersion,
+      })
+      .then(async (res) => {
+        if (this.stopped || res.aborted || res.skipped) return;
+        await this.broadcastAiRecommendations({
+          draftKey,
+          ok: Boolean(res.ok),
+          fallback: Boolean(res.fallback),
+          cached: Boolean(res.cached),
+          provider: res.provider || '',
+          model: res.model || '',
+          picks: Array.isArray(res.picks) ? res.picks : [],
+          summary: res.summary || '',
+          error: res.error || '',
+          latencyMs: res.latencyMs || 0,
+        });
+      })
+      .catch(() => {});
+  }
+
+  setRecommendMode(mode) {
+    const next = mode === 'ai' ? 'ai' : 'local';
+    if (this.options.recommendMode === next) return;
+    this.options.recommendMode = next;
+    if (next !== 'ai') this.aiRecommender.cancelActive();
+    this.updateNewDocumentScriptsOnly().catch(() => {});
   }
 
   async broadcastTranslationDelta(deltaMap, nextState) {
@@ -519,6 +636,7 @@ export class PickerDaemon {
     this.catalog = discoverCapabilities({
       workspaceDir: this.options.workspace || '',
     });
+    this.catalogVersion = String(Date.now());
     if (this.options.translateEnabled !== false) {
       applyCachedTranslations(this.catalog.items, this.translationStore);
     }
@@ -603,6 +721,12 @@ export class PickerDaemon {
         },
         onRequestTranslate: (ids) => {
           this.triggerRealtimeTranslationForIds(ids).catch(() => {});
+        },
+        onRequestAiRecommend: (req) => {
+          this.handleAiRecommendRequest(req).catch(() => {});
+        },
+        onSetRecommendMode: (mode) => {
+          this.setRecommendMode(mode);
         },
       });
 
@@ -702,6 +826,7 @@ export class PickerDaemon {
 
   async stop({ detachFromPages = false } = {}) {
     this.stopped = true;
+    this.aiRecommender.cancelActive();
     clearInterval(this.pollTimer);
     clearTimeout(this.reloadDebounceTimer);
 

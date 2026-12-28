@@ -75,7 +75,7 @@ export const PICKER_SHADOW_STYLES = `
   --p-cols: 42px minmax(185px, 214px) minmax(0, 1fr) 152px;
 
   position: fixed;
-  width: min(890px, calc(100vw - 28px));
+  width: min(930px, calc(100vw - 28px));
   max-height: min(520px, calc(100vh - 130px));
   display: flex;
   flex-direction: column;
@@ -269,7 +269,8 @@ export const PICKER_SHADOW_STYLES = `
 }
 
 .tab-btn,
-.lang-btn {
+.lang-btn,
+.mode-btn {
   position: relative;
   z-index: 1;
   appearance: none;
@@ -291,19 +292,50 @@ export const PICKER_SHADOW_STYLES = `
 }
 
 .tab-btn:hover,
-.lang-btn:hover {
+.lang-btn:hover,
+.mode-btn:hover {
   color: var(--p-ink);
 }
 
 .tab-btn[aria-selected="true"],
-.lang-btn[aria-pressed="true"] {
+.lang-btn[aria-pressed="true"],
+.mode-btn[aria-pressed="true"] {
   color: var(--p-ink);
   font-weight: 600;
 }
 
-.lang-btn {
-  padding: 6px 8px;
-  font-size: 11.5px;
+.lang-btn,
+.mode-btn {
+  padding: 6px 7.5px;
+  font-size: 11px;
+}
+
+.mode-btn[data-mode="ai"][aria-pressed="true"] {
+  color: var(--p-plugin-text);
+}
+
+.ai-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--p-plugin-text);
+  background: var(--p-plugin-bg);
+  box-shadow: inset 0 0 0 0.5px var(--p-plugin-ring);
+}
+
+.ai-status[data-state="warn"] {
+  color: var(--p-mcp-text);
+  background: var(--p-mcp-bg);
+  box-shadow: inset 0 0 0 0.5px var(--p-mcp-ring);
+}
+
+.ai-status[hidden] {
+  display: none !important;
 }
 
 .tab-count {
@@ -642,6 +674,9 @@ export const PICKER_SHADOW_STYLES = `
 }
 
 .item-kind-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
@@ -649,6 +684,23 @@ export const PICKER_SHADOW_STYLES = `
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.reason-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  padding: 1.5px 4.5px;
+  border-radius: 4px;
+  color: var(--p-ink-secondary);
+  background: var(--p-surface-well);
+  flex-shrink: 0;
+}
+
+.reason-tag.is-ai {
+  color: var(--p-plugin-text);
+  background: var(--p-plugin-bg);
+  box-shadow: inset 0 0 0 0.5px var(--p-plugin-ring);
 }
 
 /* Column 3: Dedicated Chinese / Original Description column — clamped to 2 lines for uniform row height; full text expands in hover popover */
@@ -1051,6 +1103,25 @@ kbd {
   color: #3A3A3F;
   white-space: normal;
   word-break: break-word;
+}
+
+.popover-reason {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #5B38AE;
+  background: #F3EFFD;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.desc-popover[data-theme="dark"] .popover-reason {
+  color: #C4B5FD;
+  background: #29223B;
+}
+
+.popover-reason[hidden] {
+  display: none !important;
 }
 
 .desc-popover[data-theme="dark"] .popover-body {

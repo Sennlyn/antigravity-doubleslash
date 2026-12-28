@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { isLoopbackHost, resolveUserDataDir } from '../config.mjs';
 import { discoverCapabilities } from '../discovery/scanner.mjs';
+import { resolveAiConfig } from '../ranker/ai-recommender.mjs';
 import {
   fetchCdpJson,
   CdpSession,
@@ -39,6 +40,21 @@ export async function runDoctor(options) {
     ok: loopbackOk,
     label: '本地安全边界',
     detail: `CDP 仅绑定 ${options.host}:${options.port}；频率缓存目录 ${dataDir.replace(os.homedir(), '~')}`,
+  });
+
+  // 2b. Recommendation mode check (local vs AI — never exposes API key)
+  const aiCfg = resolveAiConfig(options);
+  const modeIsAi = options.recommendMode === 'ai';
+  checks.push({
+    id: 'recommend-mode',
+    ok: !modeIsAi || aiCfg.configured,
+    warningOnly: modeIsAi && !aiCfg.configured,
+    label: '智能推荐模式',
+    detail: modeIsAi
+      ? aiCfg.configured
+        ? `AI 模式 (${aiCfg.provider} · ${aiCfg.model}，超时 ${aiCfg.timeoutMs}ms，失败自动回退本地)`
+        : `AI 模式尚未就绪：${aiCfg.statusReason}（当前自动回退本地匹配）`
+      : '本地增强语义匹配模式（零联网 · 零 Token）',
   });
 
   // 3. Skill & MCP discovery index

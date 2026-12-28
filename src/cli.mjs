@@ -1,11 +1,17 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import { parseCliArgs, DEFAULT_CDP_PORT, DEFAULT_MCP_TEMPLATE } from './config.mjs';
 import { discoverCapabilities } from './discovery/scanner.mjs';
 import {
   TranslationStore,
   applyCachedTranslations,
   translateMissingDescriptions,
+  hashTranslationSource,
+  splitTranslatableSegment,
+  shouldSkipTranslation,
 } from './discovery/translator.mjs';
+import { createRanker } from './ranker/bm25.mjs';
+import { AiRecommender, listProviderModels, probeLocalOllama, resolveAiConfig } from './ranker/ai-recommender.mjs';
 import { PickerDaemon, detachFromAntigravity } from './cdp/client.mjs';
 import { runDoctor, formatDoctorReport } from './launcher/doctor.mjs';
 
@@ -21,18 +27,31 @@ function printHelp() {
   doctor     环境自检：检查 Node 版本、安全边界、CDP 端口、主窗口识别与 Skill/MCP 索引
   detach     一键卸载：立即调用所有窗口的 destroy() 移除 DOM 宿主节点与事件监听
   index      只读列出当前扫描到的本地 Skills 与已脱敏 MCP 服务摘要
-  translate  预热/刷新本地 Skill 与 MCP 说明的谷歌中文翻译缓存
-  help       显示帮助说明
+  translate   预热/刷新本地能力说明的谷歌中文翻译缓存
+  prune-cache 清理 translations-zh.json 中已失效的旧版本翻译条目
+  ai-test      测试 AI 智能推荐接口连通性（不读取聊天记录）
+  list-models  从所选 AI 提供商实时拉取当前 API Key 可用的模型列表
+  ollama-probe 检测本机 Ollama 是否可用并列出已安装模型
+  help        显示帮助说明
 
 选项:
-  -p, --port <port>          本地 CDP 调试端口 (默认: ${DEFAULT_CDP_PORT}，或环境变量 AGY_CDP_PORT)
-      --host <host>          仅允许本地回环地址 127.0.0.1 / localhost / ::1 (默认: 127.0.0.1)
-      --mcp-template <tpl>   勾选 MCP 时的提示模板 (默认: "${DEFAULT_MCP_TEMPLATE}")
-  -w, --workspace <path>     可选：附加扫描指定工作区下的 .agents/skills 与工作区特征
-      --include-auto-skills  在候选列表中包含 disable-slash-command: true 的技能
-      --plain-text           插入纯文本 /skill 与 MCP 提示（关闭默认官方胶囊格式）
-      --no-translate         禁用谷歌翻译联网请求（严格保持 100% 本地离线模式）
-      --json                 以 JSON 格式输出 (适用于 doctor / index / detach)
+  -p, --port <port>              本地 CDP 调试端口 (默认: ${DEFAULT_CDP_PORT}，或环境变量 AGY_CDP_PORT)
+      --host <host>              仅允许本地回环地址 127.0.0.1 / localhost / ::1 (默认: 127.0.0.1)
+      --mcp-template <tpl>       勾选 MCP 时的提示模板 (默认: "${DEFAULT_MCP_TEMPLATE}")
+  -w, --workspace <path>         可选：附加扫描指定工作区下的 .agents/skills 与工作区特征
+      --include-auto-skills      在候选列表中包含 disable-slash-command: true 的技能
+      --plain-text               插入纯文本 /skill 与 MCP 提示（关闭默认官方胶囊格式）
+      --default-lang <lang>      面板默认说明语言 zh 或 en (默认: zh，环境变量 AGY_DEFAULT_LANG)
+      --recommend-mode <mode>    推荐模式 local 或 ai (默认: local，环境变量 AGY_RECOMMEND_MODE)
+      --ai-provider <provider>   AI 提供商 ollama|openai-compatible|gemini|anthropic
+      --ai-base-url <url>        自定义 AI 接口 Base URL (远程须使用 https://)
+      --ai-model <model>         模型名称（API Key 仅通过环境变量 AGY_AI_API_KEY 传入）
+      --ai-timeout <ms>          AI 超时毫秒数 (1500-20000，默认 6000)
+      --ai-max-items <n>         AI 返回推荐数量上限 (3-12，默认 6)
+      --ai-thinking-level <lvl>  思考强度 auto|minimal|low|medium|high|xhigh (默认 auto)
+      --ai-custom-hint <text>    可选：补充推荐偏好说明
+      --no-translate             禁用谷歌翻译联网请求（严格保持 100% 本地离线模式）
+      --json                     以 JSON 格式输出 (适用于 doctor / index / detach / prune-cache / ai-test)
   -h, --help                 显示帮助说明
 `);
 }
@@ -71,6 +90,108 @@ async function main() {
     console.log(
       `[doubleslash] 翻译完成: 新增 ${res.translated} 条，失败 ${res.failed} 条${res.offline ? '（网络不可达，已降级保留原文）' : ''}。缓存位置: ${store.filePath}`
     );
+    return;
+  }
+
+  if (options.command === 'list-models') {
+    const res = await listProviderModels(options);
+    if (options.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.ok) {
+      console.log(`[doubleslash] ${res.provider} 可用模型 (${res.models.length}):`);
+      for (const m of res.models) console.log(`  - ${m}`);
+    } else {
+      console.error(`[doubleslash] 拉取模型失败: ${res.error || '未知错误'}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (options.command === 'ollama-probe') {
+    const res = await probeLocalOllama({ baseUrl: options.aiBaseUrl || 'http://127.0.0.1:11434' });
+    if (options.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.available) {
+      console.log(`[doubleslash] 检测到本机 Ollama，可用模型 (${res.models.length}): ${res.models.join(', ') || '无'}`);
+    } else {
+      console.log('[doubleslash] 未检测到运行中的本机 Ollama (127.0.0.1:11434)。');
+    }
+    return;
+  }
+
+  if (options.command === 'ai-test') {
+    const cfg = resolveAiConfig(options);
+    const catalog = discoverCapabilities({ workspaceDir: options.workspace });
+    const ranker = createRanker(catalog.items, { workspaceSignals: catalog.workspaceSignals });
+    const recommender = new AiRecommender();
+    const res = await recommender.recommend({
+      options,
+      draftText: '帮我审查一下前端页面样式并截图检查控制台报错',
+      items: catalog.items,
+      ranker,
+      workspaceSignals: catalog.workspaceSignals,
+      skipCache: true,
+    });
+    const out = {
+      ok: Boolean(res.ok && !res.fallback),
+      configured: cfg.configured,
+      provider: cfg.provider,
+      model: cfg.model,
+      latencyMs: res.latencyMs || 0,
+      summary: res.summary || '',
+      picks: res.picks || [],
+      error: res.error || '',
+    };
+    if (options.json) {
+      console.log(JSON.stringify(out, null, 2));
+    } else if (out.ok) {
+      console.log(`[doubleslash] AI 推荐测试通过 (${out.provider} / ${out.model} · ${out.latencyMs}ms): ${out.summary}`);
+      for (const p of out.picks) {
+        console.log(`  - ${p.id} (${p.score.toFixed(2)}) ${p.reason}`);
+      }
+    } else {
+      console.error(`[doubleslash] AI 推荐测试失败: ${out.error || '未知错误'}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (options.command === 'prune-cache') {
+    const store = new TranslationStore();
+    store.load();
+    const beforeBytes = fs.existsSync(store.filePath) ? fs.statSync(store.filePath).size : 0;
+    const beforeCount = Object.keys(store.entries).length;
+    const catalog = discoverCapabilities({ workspaceDir: options.workspace });
+    const activeHashes = new Set();
+    for (const item of catalog.items) {
+      if (!item || item.kind === 'rule' || typeof item.description !== 'string') continue;
+      const { body } = splitTranslatableSegment(item.description);
+      if (!shouldSkipTranslation(body)) activeHashes.add(hashTranslationSource(body));
+    }
+    const nextEntries = {};
+    for (const [k, v] of Object.entries(store.entries)) {
+      if (activeHashes.has(k)) nextEntries[k] = v;
+    }
+    store.entries = nextEntries;
+    if (beforeCount > 0 || fs.existsSync(store.filePath)) {
+      store.save();
+    }
+    const afterCount = Object.keys(nextEntries).length;
+    const afterBytes = fs.existsSync(store.filePath) ? fs.statSync(store.filePath).size : 0;
+    const result = {
+      filePath: store.filePath,
+      beforeCount,
+      afterCount,
+      removedCount: Math.max(0, beforeCount - afterCount),
+      savedBytes: Math.max(0, beforeBytes - afterBytes),
+    };
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(
+        `[doubleslash] 缓存清理完成: ${beforeCount} -> ${afterCount} 条（移除 ${result.removedCount} 条失效记录，节省 ${result.savedBytes} B）。`
+      );
+    }
     return;
   }
 
@@ -178,6 +299,12 @@ async function main() {
 
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+
+    if (options.exitOnStdinEof) {
+      process.stdin.resume();
+      process.stdin.on('end', shutdown);
+      process.stdin.on('close', shutdown);
+    }
 
     await daemon.start();
     return;

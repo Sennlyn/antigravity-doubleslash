@@ -13,6 +13,58 @@ const EN_STOPWORDS = new Set([
   'you', 'your', 'can', 'will',
 ]);
 
+/**
+ * Generic bilingual intent concept groups for enhanced zero-token local recommendation.
+ * Contains domain concepts only — zero personal plugin or MCP server names.
+ */
+export const INTENT_CONCEPTS = [
+  { label: '界面设计', cues: ['页面', '界面', '样式', '布局', '配色', '美观', '太丑', '好看', '前端', '设计稿', '组件', '响应式', '动画', 'ui', 'ux', 'css', 'tailwind', 'layout', 'design', 'frontend', 'component', 'styling'] },
+  { label: '排错调试', cues: ['报错', '错误', '异常', '崩溃', '调试', '排查', '卡顿', '慢', '不工作', '修复', '修bug', 'bug', 'debug', 'error', 'crash', 'stack', 'exception', 'regression', 'slow', 'leak', 'trace', 'fix'] },
+  { label: '浏览器自动化', cues: ['网页', '浏览器', '打开网站', '点一下', '点击', '填写', '表单', '截图', '抓取', '登录', '网站', 'browser', 'webpage', 'screenshot', 'click', 'form', 'navigate', 'automation', 'dom', 'network', 'devtools'] },
+  { label: '文档与接口', cues: ['文档', '接口', '手册', '用法', '参数', '版本', 'sdk', 'api', 'docs', 'documentation', 'library', 'framework', 'reference', 'readme', 'wiki'] },
+  { label: '测试验证', cues: ['测试', '单测', '回归', '用例', '断言', '覆盖率', '验收', 'test', 'testing', 'unit', 'e2e', 'tdd', 'qa', 'assert', 'spec'] },
+  { label: '代码审查与重构', cues: ['审查', '重构', '优化代码', '规范', '评审', '提交', '分支', '合并', 'review', 'refactor', 'pr', 'diff', 'lint', 'commit', 'git', 'github'] },
+  { label: '规划与推理', cues: ['规划', '计划', '方案', '拆解', '思考', '推理', '架构', '权衡', '采访', '追问', 'plan', 'architecture', 'reasoning', 'thinking', 'brainstorm', 'grill', 'decision'] },
+  { label: '多代理协作', cues: ['并行', '多开', '分工', '团队', '协作', '工作流', '自动化流程', 'swarm', 'parallel', 'multi-agent', 'workflow', 'orchestrate', 'team'] },
+  { label: '论文与文献', cues: ['论文', '文献', '期刊', '引文', '综述', '临床', '预印本', '数据集', 'paper', 'literature', 'pubmed', 'arxiv', 'biorxiv', 'citation', 'clinical', 'trial'] },
+  { label: '生物与化学', cues: ['蛋白', '基因', '突变', '分子', '化合物', '药靶', '结构', '序列', 'protein', 'gene', 'variant', 'molecule', 'compound', 'ligand', 'chemistry', 'alphafold', 'pdb', 'dna', 'rna'] },
+  { label: '图像与音视频', cues: ['画图', '生图', '海报', '配图', '修图', '视频', '剪辑', '音频', '配音', '语音', '音乐', 'image', 'poster', 'video', 'audio', 'speech', 'tts', 'voice', 'music', 'gif'] },
+  { label: '办公文档', cues: ['表格', '幻灯片', '演示文稿', '报告', '汇报', '简历', '导出', '提取', 'pdf', 'docx', 'word', 'xlsx', 'excel', 'pptx', 'slides', 'ppt', 'presentation', 'spreadsheet'] },
+  { label: '邮件与协作工具', cues: ['邮件', '邮箱', '收件箱', '云盘', '文档库', '笔记', '知识库', '周报', '会议', '日程', '任务', 'email', 'mail', 'drive', 'workspace', 'calendar', 'meeting', 'notes'] },
+  { label: '数据库与后端', cues: ['数据库', '表结构', '查询', '迁移', '鉴权', '登录态', '部署', '上线', '云函数', 'sql', 'postgres', 'firestore', 'firebase', 'database', 'schema', 'auth', 'deploy', 'hosting'] },
+  { label: '联网检索', cues: ['搜索', '搜一下', '查询', '最新', '官网', '联网', '查资料', 'search', 'web', 'lookup', 'news', 'research', 'url'] },
+  { label: '逆向与二进制', cues: ['逆向', '反编译', '二进制', '汇编', '抓包', '固件', '协议', 'binary', 'reverse', 'decompile', 'apk', 'wasm', 'pcap', 'firmware'] },
+];
+
+export function expandIntentTokens(cleanedDraft) {
+  if (typeof cleanedDraft !== 'string' || !cleanedDraft.trim()) {
+    return { expandedTokens: [], matchedConcepts: [] };
+  }
+  const lower = cleanedDraft.toLowerCase();
+  const expandedTokens = [];
+  const matchedConcepts = [];
+  const seen = new Set();
+
+  for (const group of INTENT_CONCEPTS) {
+    let hit = false;
+    for (const cue of group.cues) {
+      if (lower.includes(cue)) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) continue;
+    matchedConcepts.push(group.label);
+    for (const cue of group.cues) {
+      if (/^[a-z0-9-]+$/.test(cue) && cue.length >= 2 && !seen.has(cue)) {
+        seen.add(cue);
+        expandedTokens.push({ token: cue, label: group.label });
+      }
+    }
+  }
+  return { expandedTokens, matchedConcepts };
+}
+
 export function splitIdentifierParts(word) {
   if (!word) return [];
   const expanded = word.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
@@ -164,7 +216,10 @@ export function createRanker(
 
   const docs = items.map((item) => {
     const nameTokens = tokenizeBilingual(item.name || '', { dropStopwords: false });
-    const kwTokens = tokenizeBilingual((item.keywords || []).join(' '), { dropStopwords: false });
+    const kwTokens = tokenizeBilingual(
+      `${(item.keywords || []).join(' ')} ${item.pluginDisplayName || ''}`,
+      { dropStopwords: false }
+    );
     const descTokens = tokenizeBilingual(
       `${item.zhDescription || ''} ${item.description || ''} ${item.fullDescription || ''}`,
       {
@@ -265,6 +320,18 @@ export function createRanker(
     const draftTokens = [...new Set(tokenizeBilingual(cleanedDraft, { dropStopwords: true }))];
     const hasQuery = Boolean(query && query.trim());
 
+    const hasRuleIntent = /规则|规范|约束|全局指令|rule|guideline|gemini\.md|agents\.md/i.test(cleanedDraft);
+    const { expandedTokens, matchedConcepts } = expandIntentTokens(cleanedDraft);
+    const literalTokenSet = new Set(draftTokens);
+    const expandedTermLabels = new Map();
+    for (const entry of expandedTokens) {
+      if (!literalTokenSet.has(entry.token) && !expandedTermLabels.has(entry.token)) {
+        expandedTermLabels.set(entry.token, entry.label);
+      }
+    }
+    const expandedTokenList = [...expandedTermLabels.keys()];
+    const urlBoostCue = /https?:\/\//i.test(cleanedDraft);
+
     const scored = [];
     for (const doc of docs) {
       const { item } = doc;
@@ -289,6 +356,22 @@ export function createRanker(
       if (hasQuery && qScore <= 0) continue;
 
       const draftScore = scoreDraftBm25(doc, draftTokens, rawDraftLower);
+      const intentScore =
+        expandedTokenList.length > 0
+          ? scoreDraftBm25(doc, expandedTokenList, '') * 0.52
+          : 0;
+
+      // Determine concise human-readable local match reason(s)
+      let matchedIntentLabel = '';
+      if (intentScore > 0.25) {
+        for (const tok of expandedTokenList) {
+          if (doc.tf.has(tok)) {
+            matchedIntentLabel = expandedTermLabels.get(tok) || '';
+            if (matchedIntentLabel) break;
+          }
+        }
+      }
+
       const usageBonus = getUsageBonus(activeUsage[item.id]);
       const sourceBonus = item.source === 'workspace' ? 0.35 : 0;
       const officialTier = item.officialTier || (item.isOfficial ? 1 : 0);
@@ -296,22 +379,43 @@ export function createRanker(
         category === 'recommended'
           ? officialTier === 2 ? 0.35 : officialTier === 1 ? 0.2 : 0
           : officialTier === 2 ? 1.4 : officialTier === 1 ? 0.9 : 0;
+      const rulePenalty =
+        category === 'recommended' && item.kind === 'rule' && !hasRuleIntent && !hasQuery ? -1.4 : 0;
+      const urlCueBonus =
+        urlBoostCue &&
+        (doc.tf.has('browser') || doc.tf.has('web') || doc.tf.has('url') || doc.tf.has('fetch') || doc.tf.has('search'))
+          ? 0.9
+          : 0;
 
       const totalScore =
         (hasQuery ? qScore * 1.4 : 0) +
         draftScore * 2.2 +
+        intentScore * 1.85 +
+        urlCueBonus +
         usageBonus * 1.25 +
         doc.wsBonus +
         sourceBonus +
-        officialBoost;
+        officialBoost +
+        rulePenalty;
+
+      const reasons = [];
+      if (draftScore >= 0.8) reasons.push('文本匹配');
+      else if (matchedIntentLabel) reasons.push(`意图: ${matchedIntentLabel}`);
+      if (urlCueBonus > 0 && reasons.length === 0) reasons.push('网页链接');
+      if (doc.wsBonus > 0.3) reasons.push('工作区匹配');
+      if (usageBonus > 0.7) reasons.push('常用');
+      if (officialTier === 2) reasons.push('官方内置');
 
       scored.push({
         item,
         score: totalScore,
-        draftScore,
+        draftScore: draftScore + intentScore,
+        intentScore,
         queryScore: qScore,
         usageBonus,
         officialTier,
+        reasons: reasons.slice(0, 2),
+        matchedConcepts,
       });
     }
 
@@ -329,6 +433,29 @@ export function createRanker(
       if (a.officialTier !== bItem.officialTier) return bItem.officialTier - a.officialTier;
       return a.item.name.localeCompare(bItem.item.name);
     });
+
+    // Soft diversity ordering inside 'recommended' when browsing draft recommendations:
+    // keep at most 2 skills from the same plugin inside the top 8 so MCPs & other domains surface cleanly.
+    if (category === 'recommended' && !hasQuery && draftTokens.length > 0 && scored.length > 8) {
+      const top = [];
+      const deferred = [];
+      const pluginCounts = new Map();
+      for (const entry of scored) {
+        const pKey = entry.item.kind === 'skill' && entry.item.pluginName ? entry.item.pluginName : '';
+        if (pKey && top.length < 8 && (pluginCounts.get(pKey) || 0) >= 2) {
+          deferred.push(entry);
+          continue;
+        }
+        if (pKey) pluginCounts.set(pKey, (pluginCounts.get(pKey) || 0) + 1);
+        top.push(entry);
+        if (top.length >= 8) break;
+      }
+      if (deferred.length > 0) {
+        const usedIds = new Set(top.map((e) => e.item.id));
+        const rest = [...deferred, ...scored.filter((e) => !usedIds.has(e.item.id) && !deferred.includes(e))];
+        scored.splice(0, scored.length, ...top, ...rest);
+      }
+    }
 
     // In 'recommended' tab without explicit filter query, ensure at least a couple of top MCPs
     // remain visible near the top if scores are close or draft is empty

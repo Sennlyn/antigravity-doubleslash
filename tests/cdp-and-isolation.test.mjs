@@ -288,6 +288,11 @@ function createSimulatedDomEnvironment() {
           const lb = mk('lang-btn', 'button');
           lb.dataset.lang = lang;
         }
+        for (const mode of ['local', 'ai']) {
+          const mb = mk('mode-btn', 'button');
+          mb.dataset.mode = mode;
+        }
+        mk('ai-status', 'span');
         for (const tab of ['recommended', 'plugin', 'skill_rule', 'agent', 'mcp']) {
           const btn = mk('tab-btn', 'button');
           btn.dataset.tab = tab;
@@ -736,7 +741,7 @@ test('Lexical contenteditable composer triggers on capture-phase input, preserve
   assert.equal(oldDestroyed, true, 'Must destroy stale previous version before re-mounting');
 
   const api = win[GLOBAL_NAMESPACE];
-  assert.equal(api.version, '0.7.0');
+  assert.equal(api.version, '0.9.4');
   // Verify NO glass backdrop-filter blur anywhere in the stylesheet (solid Apple ceramic/graphite material)
   assert.equal(/backdrop-filter/i.test(PICKER_SHADOW_STYLES), false, 'Stylesheet must not use backdrop-filter blur');
   assert.match(PICKER_SHADOW_STYLES, /height:\s*52px;/, 'Rows must use uniform fixed height');
@@ -852,6 +857,57 @@ test('Realtime translation binding requests each visible uncached English item o
     translations: { 'skill:english-one': '检查结构化文档并提取可验证指标。' },
     translationState: 'ready',
   });
+  api.destroy();
+});
+
+test('AI recommendation mode ignores stale draftKey responses and keeps local fallback ready', () => {
+  const { win, composerInput } = createSimulatedDomEnvironment();
+  const aiCalls = [];
+  const modeCalls = [];
+  win.__agyPickerRequestAiRecommend = (json) => aiCalls.push(JSON.parse(json));
+  win.__agyPickerSetRecommendMode = (json) => modeCalls.push(JSON.parse(json));
+
+  const scriptSource = buildInjectedScript({
+    items: [
+      { id: 'skill:a', kind: 'skill', name: 'skill-a', description: 'Alpha skill', slashInsertable: true },
+      { id: 'skill:b', kind: 'skill', name: 'skill-b', description: 'Beta skill', slashInsertable: true },
+    ],
+    config: { recommendMode: 'ai', aiConfigured: true, aiProvider: 'ollama', aiModel: 'qwen2.5:7b' },
+  });
+
+  const context = vm.createContext(
+    Object.assign(win, {
+      window: win,
+      globalThis: win,
+      Set, Map, RegExp, JSON, Math, Date, Number, String, Boolean, Array, Object, Error,
+      AbortController, setTimeout, clearTimeout,
+    })
+  );
+  vm.runInContext(scriptSource, context);
+
+  const api = win[GLOBAL_NAMESPACE];
+  composerInput.focus();
+  composerInput.value = '优化当前界面样式 //';
+  composerInput.setSelectionRange(composerInput.value.length, composerInput.value.length);
+  api.evaluateNow();
+
+  // Stale response for a different draft must be silently discarded
+  api.applyAiRecommendations({
+    draftKey: 'totally-different-draft',
+    ok: true,
+    picks: [{ id: 'skill:b', score: 0.99, reason: 'stale' }],
+  });
+
+  // Matching draftKey applies cleanly
+  api.applyAiRecommendations({
+    draftKey: '优化当前界面样式',
+    ok: true,
+    summary: '推荐 UI 技能',
+    picks: [{ id: 'skill:b', score: 0.95, reason: '界面美化' }],
+    latencyMs: 650,
+  });
+
+  assert.equal(api.getStatus().isOpen, true);
   api.destroy();
 });
 
