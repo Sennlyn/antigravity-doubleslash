@@ -171,6 +171,10 @@ export function applyCachedTranslations(items = [], store) {
   let pendingCount = 0;
   for (const item of items) {
     if (!item || typeof item.description !== 'string') continue;
+    if (item.kind === 'rule') {
+      if (!item.zhDescription) item.zhDescription = item.description;
+      continue;
+    }
     const { prefix, body } = splitTranslatableSegment(item.description);
     if (shouldSkipTranslation(body)) {
       if (!item.zhDescription) item.zhDescription = item.description;
@@ -211,6 +215,7 @@ export async function translateMissingDescriptions(
   const seen = new Set();
   for (const item of items) {
     if (!item || typeof item.description !== 'string') continue;
+    if (item.kind === 'rule') continue;
     const { body } = splitTranslatableSegment(item.description);
     if (shouldSkipTranslation(body) || store.get(body) || seen.has(body)) continue;
     seen.add(body);

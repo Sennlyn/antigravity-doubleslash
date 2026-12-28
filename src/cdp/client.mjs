@@ -632,6 +632,8 @@ export class PickerDaemon {
   setupDirectoryWatchers() {
     const paths = resolveDiscoveryPaths({ workspaceDir: this.options.workspace || '' });
     const watchTargets = [
+      ...(paths.builtinSkillDirs || []),
+      ...(paths.builtinPluginsDirs || []),
       ...paths.globalSkillDirs,
       paths.globalPluginsDir,
       paths.mcpMetadataDir,

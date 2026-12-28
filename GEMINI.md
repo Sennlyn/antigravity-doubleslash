@@ -30,8 +30,9 @@
 
 按以下路径建立本地索引（启动时构建，支持监听变更或手动刷新；`~` 均由运行时 `os.homedir()` 解析，Windows 对应 `%USERPROFILE%`）：
 
+- **官方内置 Skills / Plugins**：`~/.gemini/antigravity/builtin/skills/`、`~/.gemini/antigravity/builtin/plugins/`（以及 CLI 对应 `~/.gemini/antigravity-cli/builtin/` 兜底），标记为 `官方内置`（`officialTier: 2`）。
 - **全局 Skills**：`~/.gemini/config/skills/`、`~/.gemini/skills/`、`~/.gemini/antigravity-cli/skills/`（不要扫已废弃的 `~/.gemini/antigravity/skills/`；`~/.agents/skills/` 仅在所属目录作为工作区打开时才生效）。
-- **全局 Plugins**：`~/.gemini/config/plugins/<dir>/`（解析 `plugin.json`、`skills/*/SKILL.md`、`mcp_config.json`；忽略损坏清单）。
+- **全局 Plugins**：`~/.gemini/config/plugins/<dir>/`（解析 `plugin.json`、`skills/*/SKILL.md`、`mcp_config.json`；忽略损坏清单）；若 `agy plugin list --json` 报告 `source: "antigravity-plugins-official"`，则该插件及其下 Skill/MCP 标记为官方（`officialTier: 1`），并在各自标签页排在前面展示。
 - **工作区级（可选，若可探测当前活跃工作区）**：`<workspace>/.agents/skills/`、`<workspace>/.agents/plugins/`。
 - **Skill Frontmatter 与官方图标解析**：读取 `name`、`description`、`disable-slash-command` 及可选 `logo`。标记了 `disable-slash-command: true` 的 Skill 默认不作为 `/name` 斜杠指令插入。插件 `plugin.json` 或 Skill 声明的 `logo` 若为本地相对路径（`.svg`/`.png`/`.jpg`/`.jpeg`/`.webp`），需校验不越界出所在目录、限制体积并对 SVG 剥离脚本与事件属性后转为 `data:` URI（按 `logoMap` 去重下发）；若为 `https://` 官方地址则直接透传，加载失败时静默回退内置 SVG 图标。
 - **可选中文翻译缓存**：可通过 `src/discovery/translator.mjs` 将脱敏后的简短英文说明按批调用谷歌翻译（仅在有缺失项时异步执行），结果以 SHA-256 为键缓存于用户标准数据目录 `translations-zh.json`（权限 `0600`），并纳入本地 BM25 语料支持中文搜索；传 `--no-translate` 可强制保持纯离线模式。

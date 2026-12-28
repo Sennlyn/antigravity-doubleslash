@@ -58,6 +58,20 @@ const SAMPLE_ITEMS = [
     keywords: ['browser-devtools', 'list_network_requests', 'take_screenshot', 'performance'],
   },
   {
+    id: 'plugin:wiki-suite',
+    kind: 'plugin',
+    name: 'wiki-suite',
+    displayName: 'Wiki Suite',
+    description: '知识库整套插件包',
+    source: 'plugin',
+    sourceLabel: '插件 · 4 Skill · 1 MCP',
+    pluginName: 'wiki-suite',
+    pluginDisplayName: 'Wiki Suite',
+    pluginPath: '/opt/plugins/wiki-suite',
+    slashInsertable: true,
+    keywords: ['wiki-suite', 'docs'],
+  },
+  {
     id: 'mcp:doc-wiki',
     kind: 'mcp',
     name: 'doc-wiki',
@@ -115,9 +129,15 @@ test('Ranker filters strictly by //<query>, supports acronym subsequence, and ho
   assert.equal(zhQuery.length, 1);
   assert.equal(zhQuery[0].item.name, 'a11y-audit');
 
-  // Category tab isolation
+  // Category tab isolation (Skills & Rules excludes plugin-owned skills)
+  const srOnly = ranker.rank({ draftText: '', query: '', category: 'skill_rule' });
+  assert.ok(srOnly.every((r) => r.item.kind === 'rule' || (r.item.kind === 'skill' && r.item.source !== 'plugin')));
+  assert.ok(!srOnly.some((r) => r.item.name === 'dataset-extractor'));
   const mcpOnly = ranker.rank({ draftText: '', query: '', category: 'mcp' });
   assert.ok(mcpOnly.every((r) => r.item.kind === 'mcp'));
+  const pluginOnly = ranker.rank({ draftText: '', query: '', category: 'plugin' });
+  assert.equal(pluginOnly.length, 1);
+  assert.equal(pluginOnly[0].item.kind, 'plugin');
 
   // Unmatched query yields empty array for clear empty state
   const none = ranker.rank({ draftText: '随便写点草稿', query: 'zzzz_nonexistent_999' });
@@ -137,4 +157,26 @@ test('Ranker incorporates usage frequency and workspace signals', () => {
   const topTwoNames = emptyDraft.slice(0, 2).map((r) => r.item.name);
   assert.ok(topTwoNames.includes('doc-wiki'));
   assert.ok(topTwoNames.includes('ts-type-migration'));
+});
+
+test('Ranker places built-in and official items first inside each category tab when browsing', () => {
+  const ranker = createRanker([
+    { id: 'plugin:aaa-third', kind: 'plugin', name: 'aaa-third', description: 'Third party plugin', slashInsertable: true, officialTier: 0 },
+    { id: 'plugin:zzz-official', kind: 'plugin', name: 'zzz-official', description: 'Official plugin', slashInsertable: true, officialTier: 1 },
+    { id: 'plugin:mmm-builtin', kind: 'plugin', name: 'mmm-builtin', description: 'Builtin plugin', slashInsertable: true, officialTier: 2 },
+    { id: 'mcp:aaa-ext', kind: 'mcp', name: 'aaa-ext', description: 'External MCP', slashInsertable: true, officialTier: 0 },
+    { id: 'mcp:zzz-off', kind: 'mcp', name: 'zzz-off', description: 'Official MCP', slashInsertable: true, officialTier: 1 },
+  ]);
+
+  const plugins = ranker.rank({ draftText: '', query: '', category: 'plugin' });
+  assert.deepEqual(
+    plugins.map((r) => r.item.name),
+    ['mmm-builtin', 'zzz-official', 'aaa-third']
+  );
+
+  const mcps = ranker.rank({ draftText: '', query: '', category: 'mcp' });
+  assert.deepEqual(
+    mcps.map((r) => r.item.name),
+    ['zzz-off', 'aaa-ext']
+  );
 });

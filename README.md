@@ -8,7 +8,7 @@
 2. **零侵入客户端与配置**：
    - 不修改 Antigravity 安装目录（如 macOS `/Applications/Antigravity.app`、`app.asar` 及代码签名）。
    - 对 `~/.gemini/config/` 与 `~/.gemini/antigravity/mcp/` 仅做只读扫描；禁止读取或修改 `~/.gemini/config/config.json`；解析 `mcp_config.json` 时自动剥离 `env`、`headers`、`token`、`key`、`args` 等凭据字段。
-   - **受控外部能力（零模型 Token）**：默认启用实时按需谷歌翻译（在 `start` 常驻守护模式下，打开面板或筛选列表时对当前可见的未缓存英文条目通过 `POST` 请求实时补译并流式回填；仅发送已脱敏的英文功能说明，绝不发送 `env`/`headers`/`token`/`config.json` 或聊天草稿），结果永久缓存至 `~/.local/share/agy-slash-multi-picker/translations-zh.json`，断网自动回退原文；面板完整展示说明全文，不再做两行截断或省略号裁剪。同时支持在用户本地数据目录放置可选的 `descriptions.json`（键为 `skill:<name>` 或 `mcp:<server>`）以覆盖官方/自定义中文说明。面板优先展示插件 `plugin.json` / Skill 声明的官方图标（本地 `.svg`/`.png` 经安全校验后转为 `data:` URI 去重下发，`https://` 官方图标加载失败自动回退内置 SVG）。若需严格 100% 离线，可传 `--no-translate`（或设环境变量 `AGY_NO_TRANSLATE=1`），面板内也提供 `中 / EN` 实时切换开关。
+   - **受控外部能力（零模型 Token）**：默认启用实时按需谷歌翻译（在 `start` 常驻守护模式下，打开面板或筛选列表时对当前可见的未缓存英文条目通过 `POST` 请求实时补译并流式回填；仅发送已脱敏的英文功能说明，绝不发送 `env`/`headers`/`token`/`config.json` 或聊天草稿），结果永久缓存至 `~/.local/share/agy-slash-multi-picker/translations-zh.json`，断网自动回退原文；列表采用等高紧凑行（`52px`）两行摘要排布，鼠标悬浮在被折叠的说明文字上时自动弹出悬浮卡片展示全文。同时支持在用户本地数据目录放置可选的 `descriptions.json`（键为 `skill:<name>`、`plugin:<name>` 或 `mcp:<server>`）以覆盖官方/自定义中文说明。面板优先展示插件 `plugin.json` / Skill 声明的官方图标（本地 `.svg`/`.png` 经安全校验后转为 `data:` URI 去重下发，`https://` 官方图标加载失败自动回退内置 SVG）。若需严格 100% 离线，可传 `--no-translate`（或设环境变量 `AGY_NO_TRANSLATE=1`），面板内也提供 `中 / EN` 实时切换开关。
 3. **`--remote-debugging-port` 本地安全边界**：
    - 本工具通过独立启动脚本传入 `--remote-debugging-port`（默认 `9223`，强制仅绑定回环地址 `127.0.0.1`，拒绝 `0.0.0.0` 或外部地址）。
    - **风险提示**：开启本地调试端口期间，本机当前系统用户权限下的其他本地进程在理论上也可连接 `127.0.0.1:<port>` 访问渲染器调试接口。使用完毕后若无需继续使用，可按下方「卸载与恢复默认状态」退出并正常重开 Antigravity。
@@ -72,11 +72,12 @@ node ./src/cli.mjs doctor
 - **触发**：在**行首**或**空白字符后**输入 `//` 即弹出面板；输入 `https://`、`http://`、`file://`、文件路径中的 `//` 或处于中文输入法拼音候选组合态时均不会误触。
 - **实时过滤与推荐**：
   - 仅输入 `//` 时，自动提取输入框内除 `//` 外的已有草稿文本进行中英双语 BM25 相关性推荐；
-  - `//` 后继续输入关键词（如 `//ui`、`//调试`）实时过滤并高亮匹配项。
+  - 在 `Skill` / `插件` / `MCP` 各自标签页无关键词筛选时，自动将 Antigravity **官方内置**（`~/.gemini/antigravity/builtin/`）与**官方插件**（`antigravity-plugins-official`）及其所属 Skill/MCP 置顶展示；
+  - `//` 后继续输入关键词（如 `//ui`、`//调试`、`//swarm`）实时过滤并高亮匹配项。
 - **键盘操作**：
   - `↑` / `↓`：移动当前高亮项
   - `Space`：勾选 / 取消勾选当前项（支持跨分类多选）
-  - `Tab` / `Shift + Tab`：在 `推荐`、`Skill`、`MCP` 三个分类间切换
+  - `Tab` / `Shift + Tab`：对齐 Antigravity 客户端 Installed 页面分类，在 `推荐`、`Plugins`、`Skills & Rules`、`Agents`、`MCP` 五个标签间切换（`推荐` 覆盖含插件内置 Skill 在内的全部可插入项；`Skills & Rules` 展示独立/内置 Skill 与全局/工作区规则；`MCP` 严格对应 `mcp_config.json` 中已配置的 MCP 服务）
   - `Enter`：若已用 `Space` 勾选多项则一次性插入全部已选项；若未勾选则直接插入当前高亮项
   - `Esc` 或再敲一个 `/`（即 `///`）：立即关闭弹窗并保留普通文本
 - **鼠标操作**：
@@ -86,6 +87,7 @@ node ./src/cli.mjs doctor
 - **插入位置与编辑器同步（默认官方胶囊格式）**：
   - 默认通过 Antigravity 内置粘贴解析器直接生成原生 `contextScopeItemMention` 胶囊，自动附带官方图标、悬浮提示与跳转链接：
     - **Skill**（全局/工作区/插件技能）：插入官方 `skill-scope-item-pill`（链接至对应 `SKILL.md`）。
+    - **插件**（整套扩展包）：插入官方 `plugin` 胶囊（整包引用该插件及其 Skills/MCP/Rules，带官方图标）。
     - **插件托管的 MCP**：插入官方 `plugin` 胶囊（使用插件自身 Logo）；同一插件含多个不同 MCP 服务时额外附带子服务 `textBlock` 胶囊消歧。
     - **独立 MCP 服务**：官方没有独立的 `mcpServer` 胶囊类型，采用与客户端内置 `MCP App:` 一致的 `textBlock` 胶囊（展示为 `MCP: <server>`，内部携带 `优先使用 MCP 服务 <server>` 提示文本）。
   - 自动清除触发位置的 `//<query>`，多选胶囊前置排列并自动去重；若需退回纯文本 `/skill-a` 与 `[优先使用 MCP: ...]`，传 `--plain-text` 或自定义 `--mcp-template` 即可。

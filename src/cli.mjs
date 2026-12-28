@@ -81,14 +81,23 @@ async function main() {
       return;
     }
     console.log(
-      `共扫描到 ${catalog.stats.slashSkills} 个可插入 Skills（另 ${catalog.stats.autoOnlySkills} 个仅自动触发），${catalog.stats.totalMcps} 个 MCP 服务：`
+      `Plugins: ${catalog.stats.totalPlugins || 0} (官方 ${catalog.stats.officialPluginCount || 0}) · Skills & Rules: ${catalog.stats.skillsAndRulesCount ?? catalog.stats.slashSkills} (含规则 ${catalog.stats.totalRules || 0}；另插件内 Skill ${Math.max(0, (catalog.stats.totalSkills || 0) - (catalog.stats.standaloneSkillCount || 0))}) · Custom Agents: ${catalog.stats.totalAgents || 0} · MCP Servers: ${catalog.stats.totalMcps}`
     );
+    for (const p of catalog.plugins || []) {
+      console.log(`  [Plugin] ${p.name.padEnd(32)} [${p.sourceLabel}] ${p.description}`);
+    }
     for (const s of catalog.skills) {
       const flag = s.slashInsertable ? `/${s.name}` : `(${s.name} · 仅自动触发)`;
-      console.log(`  [Skill] ${flag.padEnd(32)} [${s.sourceLabel}] ${s.description}`);
+      console.log(`  [Skill]  ${flag.padEnd(32)} [${s.sourceLabel}] ${s.description}`);
+    }
+    for (const r of catalog.rules || []) {
+      console.log(`  [Rule]   ${r.name.padEnd(32)} [${r.sourceLabel}] ${r.description}`);
+    }
+    for (const a of catalog.agents || []) {
+      console.log(`  [Agent]  ${a.name.padEnd(32)} [${a.sourceLabel}] ${a.description}`);
     }
     for (const m of catalog.mcps) {
-      console.log(`  [MCP]   ${m.name.padEnd(32)} [${m.sourceLabel}] ${m.description}`);
+      console.log(`  [MCP]    ${m.name.padEnd(32)} [${m.sourceLabel}] ${m.description}`);
     }
     return;
   }

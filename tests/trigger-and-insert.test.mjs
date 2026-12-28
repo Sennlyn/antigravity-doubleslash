@@ -208,4 +208,55 @@ test('buildOfficialPillTokens emits native slashCommand, plugin, and textBlock t
     '[MCP: standalone-search](textBlock;label:MCP%3A%20standalone-search:%E4%BC%98%E5%85%88%E4%BD%BF%E7%94%A8%20MCP%20%E6%9C%8D%E5%8A%A1%20standalone-search)'
   );
   assert.equal(tokens[6].markdown, '[mcp-exported-srv](slashCommand;mcp-exported-srv)');
+
+  // Direct plugin item emits official plugin pill and deduplicates against plugin-backed MCP
+  const pluginTokens = buildOfficialPillTokens([
+    {
+      kind: 'plugin',
+      name: 'docs-kit',
+      pluginDisplayName: 'Docs Kit',
+      pluginPath: '/opt/plugins/docs-kit',
+    },
+    {
+      kind: 'mcp',
+      name: 'docs-srv',
+      pluginName: 'docs-kit',
+      pluginDisplayName: 'Docs Kit',
+      pluginPath: '/opt/plugins/docs-kit',
+      pluginMcpCount: 1,
+    },
+  ]);
+  assert.deepEqual(
+    pluginTokens.map((t) => [t.kind, t.markdown]),
+    [['plugin', '[Docs Kit](plugin;/opt/plugins/docs-kit)']]
+  );
+
+  // Plain-text fallback for plugin item keeps clear bracket hint
+  const fallback = composeInsertion({
+    fullText: '帮我查询文档 //docs',
+    triggerStart: 7,
+    triggerEnd: 13,
+    selectedItems: [{ kind: 'plugin', name: 'docs-kit', displayName: 'Docs Kit' }],
+  });
+  assert.equal(fallback.text, '帮我查询文档 [优先使用插件: Docs Kit]');
+
+  // Rule & Custom Agent items produce clean textBlock pills and plain-text hints
+  const metaTokens = buildOfficialPillTokens([
+    { kind: 'rule', name: 'GEMINI.md', definitionPath: '/opt/GEMINI.md' },
+    { kind: 'agent', name: 'reviewer' },
+  ]);
+  assert.deepEqual(
+    metaTokens.map((t) => [t.kind, t.label]),
+    [['rule', 'Rule: GEMINI.md'], ['agent', 'Agent: reviewer']]
+  );
+  const metaFallback = composeInsertion({
+    fullText: '//r',
+    triggerStart: 0,
+    triggerEnd: 3,
+    selectedItems: [
+      { kind: 'rule', name: 'GEMINI.md' },
+      { kind: 'agent', name: 'reviewer' },
+    ],
+  });
+  assert.equal(metaFallback.text, '[参考规则: GEMINI.md] [优先使用 Agent: reviewer] ');
 });

@@ -26,7 +26,7 @@ import { DEFAULT_MCP_TEMPLATE } from '../config.mjs';
 
 export const HOST_ELEMENT_ID = 'agy-slash-multi-picker-host';
 export const GLOBAL_NAMESPACE = '__agySlashMultiPicker';
-export const RUNTIME_VERSION = '0.4.0';
+export const RUNTIME_VERSION = '0.7.0';
 
 /**
  * Self-contained runtime factory executed inside the renderer window (or a simulated window in tests).
@@ -848,12 +848,15 @@ export function runtimeFactory(deps, initialPayload) {
 
   // ---------------------------------------------------------------------------
   // Shadow DOM Floating UI & Pure Keyboard / Pointer State Machine
+  // Mirrors Antigravity's Installed page taxonomy: Plugins | Skills & Rules | Custom Agents | MCP Servers
   // ---------------------------------------------------------------------------
-  const CATEGORIES = ['recommended', 'skill', 'mcp'];
+  const CATEGORIES = ['recommended', 'plugin', 'skill_rule', 'agent', 'mcp'];
   const CATEGORY_LABELS = {
     recommended: '推荐',
-    skill: 'Skill',
-    mcp: 'MCP',
+    plugin: 'Plugins',
+    skill_rule: 'Skills & Rules',
+    agent: 'Custom Agents',
+    mcp: 'MCP Servers',
   };
 
   const state = {
@@ -950,6 +953,10 @@ export function runtimeFactory(deps, initialPayload) {
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.8" cy="8" r="1.8"/><circle cx="12.2" cy="4.2" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M5.5 7.2l4.9-2.2M5.5 8.8l4.9 2.2"/></svg>',
     plugin:
       '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 3.4a1.6 1.6 0 1 1 3.2 0V4.5h2.2a1.2 1.2 0 0 1 1.2 1.2v2.1h-1a1.5 1.5 0 1 0 0 3h1v2.1a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 12.9V10.8h1a1.5 1.5 0 1 0 0-3H3V5.7a1.2 1.2 0 0 1 1.2-1.2h2.2z"/></svg>',
+    rule:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9.5 2.5v3h3M5.5 8.5h5M5.5 11h3.5"/></svg>',
+    agent:
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.2 13.2a4.8 4.8 0 0 1 9.6 0"/></svg>',
     close:
       '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>',
     check:
@@ -977,8 +984,14 @@ export function runtimeFactory(deps, initialPayload) {
           <button type="button" class="tab-btn" data-tab="recommended" role="tab" aria-selected="true">
             <span>推荐</span><span class="tab-count" data-count="recommended"></span>
           </button>
-          <button type="button" class="tab-btn" data-tab="skill" role="tab" aria-selected="false">
-            <span>Skill</span><span class="tab-count" data-count="skill"></span>
+          <button type="button" class="tab-btn" data-tab="plugin" role="tab" aria-selected="false">
+            <span>Plugins</span><span class="tab-count" data-count="plugin"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="skill_rule" role="tab" aria-selected="false">
+            <span>Skills &amp; Rules</span><span class="tab-count" data-count="skill_rule"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="agent" role="tab" aria-selected="false">
+            <span>Agents</span><span class="tab-count" data-count="agent"></span>
           </button>
           <button type="button" class="tab-btn" data-tab="mcp" role="tab" aria-selected="false">
             <span>MCP</span><span class="tab-count" data-count="mcp"></span>
@@ -1008,7 +1021,79 @@ export function runtimeFactory(deps, initialPayload) {
     </div>
   `;
 
-  shadow.append(styleEl, surface);
+  const popover = doc.createElement('div');
+  popover.className = 'desc-popover';
+  popover.setAttribute('role', 'tooltip');
+  popover.hidden = true;
+  popover.innerHTML = '<div class="popover-head"><span class="popover-title"></span><span class="popover-meta"></span></div><div class="popover-body"></div>';
+
+  shadow.append(styleEl, surface, popover);
+
+  const popoverRefs = {
+    title: popover.querySelector('.popover-title'),
+    meta: popover.querySelector('.popover-meta'),
+    body: popover.querySelector('.popover-body'),
+  };
+  let hoverPopoverTimer = null;
+  let hoveredDescEl = null;
+
+  function hideDescPopover() {
+    clearTimeout(hoverPopoverTimer);
+    hoverPopoverTimer = null;
+    hoveredDescEl = null;
+    popover.dataset.open = 'false';
+    popover.hidden = true;
+  }
+
+  function showDescPopover(cellEl, item) {
+    try {
+      if (!state.isOpen || !cellEl || !item) return;
+      const clampEl = cellEl.querySelector('.desc-clamp');
+      if (!clampEl) return;
+      const overflows =
+        clampEl.scrollHeight > clampEl.clientHeight + 1 ||
+        clampEl.scrollWidth > clampEl.clientWidth + 1;
+      if (!overflows) return;
+
+      const fullText =
+        state.langMode === 'zh' && item.zhDescription
+          ? item.zhDescription
+          : item.description || '';
+      if (!fullText) return;
+
+      popover.dataset.theme = surface.dataset.theme || 'dark';
+      if (popoverRefs.title) popoverRefs.title.textContent = item.displayName || item.name || '';
+      if (popoverRefs.meta) popoverRefs.meta.textContent = item.sourceLabel || '';
+      if (popoverRefs.body) popoverRefs.body.textContent = fullText;
+
+      popover.hidden = false;
+      const rect = cellEl.getBoundingClientRect();
+      const vw = win.innerWidth || 1024;
+      const vh = win.innerHeight || 768;
+      const popW = Math.min(460, vw - 32);
+      popover.style.width = `${Math.round(popW)}px`;
+
+      const left = Math.max(16, Math.min(rect.left, vw - popW - 16));
+      const popH = Math.min(popover.offsetHeight || 160, 320);
+      const spaceBelow = vh - rect.bottom - 16;
+      const spaceAbove = rect.top - 16;
+      const top =
+        spaceBelow >= popH || spaceBelow >= spaceAbove
+          ? Math.min(vh - popH - 16, rect.bottom + 6)
+          : Math.max(16, rect.top - popH - 6);
+
+      popover.style.left = `${Math.round(left)}px`;
+      popover.style.top = `${Math.round(top)}px`;
+      const raf = win.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
+      raf(() => {
+        if (hoveredDescEl === cellEl && state.isOpen) {
+          popover.dataset.open = 'true';
+        }
+      });
+    } catch {
+      hideDescPopover();
+    }
+  }
 
   function ensureHostMounted() {
     if (!host.isConnected && doc.body) {
@@ -1135,7 +1220,7 @@ export function runtimeFactory(deps, initialPayload) {
     const editorRect = boxContainer.getBoundingClientRect();
     const vw = win.innerWidth || 1024;
     const vh = win.innerHeight || 768;
-    const panelWidth = Math.min(860, vw - 28);
+    const panelWidth = Math.min(890, vw - 28);
     // Align cleanly centered above the wider composer box, clamped safely inside viewport
     const idealLeft = editorRect.left + (editorRect.width - panelWidth) / 2;
     const left = Math.max(14, Math.min(idealLeft, vw - panelWidth - 14));
@@ -1269,10 +1354,15 @@ export function runtimeFactory(deps, initialPayload) {
     // Multi-column candidate rows
     if (state.visibleResults.length === 0) {
       const label = CATEGORY_LABELS[state.category] || '能力';
+      const emptyHint = query
+        ? '按 Tab 切换其他分类，或删减关键词重试'
+        : state.category === 'agent'
+          ? '可将自定义 Agent (.md/.json) 放入 ~/.gemini/config/agents/ 或 .agents/agents/'
+          : '请确认 ~/.gemini/config 下已配置对应内容';
       domRefs.list.innerHTML = `
         <li class="empty">
-          <div class="empty-title">${query ? `未找到匹配 “${escapeHtml(query)}” 的 ${label}` : `暂无可用 ${label}`}</div>
-          <div class="empty-sub">${query ? '按 Tab 切换其他分类，或删减关键词重试' : '请确认 ~/.gemini/config 下已配置 Skills 或 MCP'}</div>
+          <div class="empty-title">${query ? `未找到匹配 “${escapeHtml(query)}” 的 ${label}` : `暂无已安装的 ${label}`}</div>
+          <div class="empty-sub">${emptyHint}</div>
         </li>
       `;
     } else {
@@ -1281,27 +1371,53 @@ export function runtimeFactory(deps, initialPayload) {
           const isChecked = state.selectedMap.has(item.id);
           const isActive = idx === state.activeIndex;
           const isSkill = item.kind === 'skill';
-          const isPluginBackedMcp = !isSkill && Boolean(item.pluginPath);
-          const badgeTone = isPluginBackedMcp ? 'plugin' : item.kind;
+          const isPlugin = item.kind === 'plugin';
+          const isRule = item.kind === 'rule';
+          const isAgent = item.kind === 'agent';
+          const isPluginBackedMcp = item.kind === 'mcp' && Boolean(item.pluginPath);
+          const badgeTone = isPlugin || isPluginBackedMcp
+            ? 'plugin'
+            : isRule
+              ? 'rule'
+              : isAgent
+                ? 'agent'
+                : item.kind;
           const iconSvg = isSkill
             ? SVG_ICONS.skill
-            : isPluginBackedMcp
-              ? SVG_ICONS.plugin
-              : SVG_ICONS.mcp;
+            : isRule
+              ? SVG_ICONS.rule
+              : isAgent
+                ? SVG_ICONS.agent
+                : isPlugin || isPluginBackedMcp
+                  ? SVG_ICONS.plugin
+                  : SVG_ICONS.mcp;
           const logoUrl = resolveItemLogoUrl(item);
           const iconHtml = logoUrl
             ? `<span class="kind-icon has-logo" data-fallback-kind="${escapeHtml(badgeTone)}"><img src="${escapeHtml(logoUrl)}" alt="" referrerpolicy="no-referrer" decoding="async" /></span>`
             : `<span class="kind-icon">${iconSvg}</span>`;
           const kindLabel = isSkill
             ? 'Skill'
-            : isPluginBackedMcp
-              ? 'Plugin MCP'
-              : 'MCP';
+            : isRule
+              ? 'Rule'
+              : isAgent
+                ? 'Agent'
+                : isPlugin
+                  ? 'Plugin'
+                  : isPluginBackedMcp
+                    ? 'Plugin MCP'
+                    : 'MCP';
           const descText =
             state.langMode === 'zh' && item.zhDescription
               ? item.zhDescription
               : item.description || '';
           const src = splitSourceParts(item.sourceLabel);
+
+          const officialTag =
+            item.officialTier === 2
+              ? 'builtin'
+              : item.officialTier === 1 || item.isOfficial
+                ? 'official'
+                : '';
 
           return `
             <li class="row"
@@ -1310,6 +1426,7 @@ export function runtimeFactory(deps, initialPayload) {
                 data-id="${escapeHtml(item.id)}"
                 data-kind="${escapeHtml(item.kind)}"
                 data-badge-tone="${escapeHtml(badgeTone)}"
+                data-official="${officialTag}"
                 data-active="${isActive ? 'true' : 'false'}"
                 data-checked="${isChecked ? 'true' : 'false'}"
                 aria-selected="${isChecked ? 'true' : 'false'}">
@@ -1323,11 +1440,11 @@ export function runtimeFactory(deps, initialPayload) {
                   <span class="item-kind-sub">${kindLabel}</span>
                 </div>
               </div>
-              <div class="cell-desc" title="${escapeHtml(item.description || '')}">
+              <div class="cell-desc" data-idx="${idx}">
                 <span class="desc-clamp">${highlightName(descText, query)}<span class="cell-desc-mobile-source">${escapeHtml(src.main)}</span></span>
               </div>
               <div class="cell-source">
-                <span class="source-pill" title="${escapeHtml(item.sourceLabel || '')}">${escapeHtml(src.main)}</span>
+                <span class="source-pill" data-official="${officialTag}" title="${escapeHtml(item.sourceLabel || '')}">${escapeHtml(src.main)}</span>
                 ${src.sub ? `<span class="source-sub">${escapeHtml(src.sub)}</span>` : ''}
               </div>
             </li>
@@ -1373,6 +1490,7 @@ export function runtimeFactory(deps, initialPayload) {
       }
     }
 
+    hideDescPopover();
     positionSurface();
     syncSegmentedThumbs();
     scheduleRealtimeTranslateForVisible();
@@ -1406,6 +1524,7 @@ export function runtimeFactory(deps, initialPayload) {
   }
 
   function closePopup({ markDismissed = false } = {}) {
+    hideDescPopover();
     if (markDismissed && state.activeTrigger?.tokenKey) {
       state.dismissedTokenKey = state.activeTrigger.tokenKey;
     }
@@ -1536,6 +1655,52 @@ export function runtimeFactory(deps, initialPayload) {
     },
     { capture: true, signal }
   );
+
+  // Hover popover for truncated descriptions (delegated, zero per-row listener leak)
+  if (domRefs.list) {
+    domRefs.list.addEventListener(
+      'pointerover',
+      (e) => {
+        try {
+          const target = e.target instanceof win.Element ? e.target : null;
+          const cell = target ? target.closest('.cell-desc') : null;
+          if (!cell || cell === hoveredDescEl) return;
+          hideDescPopover();
+          hoveredDescEl = cell;
+          const idx = Number(cell.getAttribute('data-idx'));
+          const entry = state.visibleResults[idx];
+          if (!entry) return;
+          hoverPopoverTimer = setTimeout(() => {
+            if (hoveredDescEl === cell) showDescPopover(cell, entry.item);
+          }, 180);
+        } catch {
+          hideDescPopover();
+        }
+      },
+      { signal }
+    );
+    domRefs.list.addEventListener(
+      'pointerout',
+      (e) => {
+        try {
+          if (!hoveredDescEl) return;
+          const rel = e.relatedTarget instanceof win.Element ? e.relatedTarget : null;
+          if (rel && hoveredDescEl.contains(rel)) return;
+          hideDescPopover();
+        } catch {
+          hideDescPopover();
+        }
+      },
+      { signal }
+    );
+    domRefs.list.addEventListener(
+      'scroll',
+      () => {
+        if (hoveredDescEl) hideDescPopover();
+      },
+      { passive: true, signal }
+    );
+  }
 
   // Shadow DOM pointer interactions (keep focus inside composer!)
   surface.addEventListener(
@@ -1854,6 +2019,7 @@ export function runtimeFactory(deps, initialPayload) {
       evaluateCurrentInputState();
     },
     destroy() {
+      hideDescPopover();
       clearTimeout(translateReqTimer);
       translateReqTimer = null;
       requestedTranslateIds.clear();

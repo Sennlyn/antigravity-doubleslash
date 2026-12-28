@@ -187,6 +187,45 @@ export function buildOfficialPillTokens(selectedItems = []) {
       continue;
     }
 
+    if (item.kind === 'plugin') {
+      const pluginPath = typeof item.pluginPath === 'string' ? item.pluginPath.trim() : '';
+      if (!pluginPath) continue;
+      const pluginLabel =
+        sanitizeDisplay(item.pluginDisplayName || item.displayName || item.name) || 'plugin';
+      const pluginKey = `plugin:${pluginPath}`;
+      if (seenKeys.has(pluginKey)) continue;
+      seenKeys.add(pluginKey);
+      tokens.push({
+        key: pluginKey,
+        kind: 'plugin',
+        label: pluginLabel,
+        dataUri: `plugin:${pluginPath}`,
+        markdown: `[${pluginLabel}](plugin;${pluginPath})`,
+      });
+      continue;
+    }
+
+    if (item.kind === 'rule' || item.kind === 'agent') {
+      const prefix = item.kind === 'rule' ? 'Rule' : 'Agent';
+      const display = sanitizeDisplay(item.name || item.displayName) || prefix.toLowerCase();
+      const label = `${prefix}: ${display}`;
+      const key = `textBlock:${label.toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const content =
+        item.kind === 'rule'
+          ? `参考规则文件 ${item.definitionPath || display}`
+          : `优先使用 Agent ${display}`;
+      tokens.push({
+        key,
+        kind: item.kind,
+        label,
+        dataUri: `label:${label}`,
+        markdown: `[${label}](textBlock;label:${encodeUriComponentStrict(label)}:${encodeUriComponentStrict(content)})`,
+      });
+      continue;
+    }
+
     if (item.kind === 'mcp') {
       // Exported MCP prompt skill -> official slashCommand skill pill
       if (item.exportedSkillName && String(item.exportedSkillName).trim()) {
@@ -281,6 +320,9 @@ export function composeInsertion({
   const safeEnd = Math.max(safeStart, Math.min(triggerEnd, normalizedFull.length));
 
   const newSkills = [];
+  const newPlugins = [];
+  const newRules = [];
+  const newAgents = [];
   const newMcps = [];
 
   for (const item of selectedItems || []) {
@@ -289,6 +331,15 @@ export function composeInsertion({
       if (item.slashInsertable === false) continue;
       const clean = String(item.name || '').trim().replace(/^\/+/, '');
       if (clean) newSkills.push(clean);
+    } else if (item.kind === 'plugin') {
+      const clean = String(item.displayName || item.pluginDisplayName || item.name || '').trim();
+      if (clean) newPlugins.push(clean);
+    } else if (item.kind === 'rule') {
+      const clean = String(item.name || '').trim();
+      if (clean) newRules.push(clean);
+    } else if (item.kind === 'agent') {
+      const clean = String(item.name || '').trim();
+      if (clean) newAgents.push(clean);
     } else if (item.kind === 'mcp') {
       if (item.exportedSkillName && String(item.exportedSkillName).trim()) {
         newSkills.push(String(item.exportedSkillName).trim().replace(/^\/+/, ''));
@@ -351,26 +402,46 @@ export function composeInsertion({
 
   const bodyText = strippedText.trim();
   const skillPrefix = mergedSkills.map((s) => `/${s}`).join(' ');
+  const dedupeList = (arr) => {
+    const out = [];
+    const seen = new Set();
+    for (const v of arr) {
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      out.push(v);
+    }
+    return out;
+  };
+  const uniquePlugins = dedupeList(newPlugins);
+  const uniqueRules = dedupeList(newRules);
+  const uniqueAgents = dedupeList(newAgents);
+  const pluginHint = uniquePlugins.length > 0 ? `[优先使用插件: ${uniquePlugins.join(', ')}]` : '';
+  const ruleHint = uniqueRules.length > 0 ? `[参考规则: ${uniqueRules.join(', ')}]` : '';
+  const agentHint = uniqueAgents.length > 0 ? `[优先使用 Agent: ${uniqueAgents.join(', ')}]` : '';
   const mcpHint = formatMcpRoutingHint(mergedMcps, mcpTemplate);
 
   // 4. Assemble final message string & intuitive next caret position
   const segments = [];
   if (skillPrefix) segments.push(skillPrefix);
   if (bodyText) segments.push(bodyText);
+  if (pluginHint) segments.push(pluginHint);
+  if (ruleHint) segments.push(ruleHint);
+  if (agentHint) segments.push(agentHint);
   if (mcpHint) segments.push(mcpHint);
 
   let finalText = segments.join(' ');
   let caretOffset = finalText.length;
 
   if (!bodyText) {
-    if (skillPrefix && !mcpHint) {
+    const tailHint = [pluginHint, ruleHint, agentHint, mcpHint].filter(Boolean).join(' ');
+    if (skillPrefix && !tailHint) {
       finalText = `${skillPrefix} `;
       caretOffset = finalText.length;
-    } else if (skillPrefix && mcpHint) {
-      finalText = `${skillPrefix}  ${mcpHint}`;
+    } else if (skillPrefix && tailHint) {
+      finalText = `${skillPrefix}  ${tailHint}`;
       caretOffset = skillPrefix.length + 1;
-    } else if (!skillPrefix && mcpHint) {
-      finalText = `${mcpHint} `;
+    } else if (!skillPrefix && tailHint) {
+      finalText = `${tailHint} `;
       caretOffset = finalText.length;
     }
   } else {

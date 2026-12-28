@@ -21,23 +21,60 @@ export function resolveDiscoveryPaths({ homedir = os.homedir(), workspaceDir = '
     path.join(geminiDir, 'antigravity-cli', 'skills'),
   ];
 
+  const builtinSkillDirs = [
+    path.join(antigravityDir, 'builtin', 'skills'),
+    path.join(geminiDir, 'antigravity-cli', 'builtin', 'skills'),
+  ];
+
   const globalPluginsDir = path.join(configDir, 'plugins');
+
+  const builtinPluginsDirs = [
+    path.join(antigravityDir, 'builtin', 'plugins'),
+    path.join(geminiDir, 'antigravity-cli', 'builtin', 'plugins'),
+  ];
 
   const mcpConfigFiles = [
     path.join(configDir, 'mcp_config.json'),
-    path.join(antigravityDir, 'mcp_config.json'),
   ];
 
   const mcpMetadataDir = path.join(antigravityDir, 'mcp');
 
+  const globalRuleFiles = [
+    path.join(configDir, 'GEMINI.md'),
+    path.join(geminiDir, 'GEMINI.md'),
+    path.join(configDir, 'AGENTS.md'),
+  ];
+  const globalRuleDirs = [
+    path.join(configDir, 'rules'),
+    path.join(geminiDir, 'rules'),
+  ];
+
+  const globalAgentDirs = [
+    path.join(configDir, 'agents'),
+    path.join(geminiDir, 'agents'),
+  ];
+  const builtinAgentDirs = [
+    path.join(antigravityDir, 'builtin', 'agents'),
+    path.join(geminiDir, 'antigravity-cli', 'builtin', 'agents'),
+  ];
+
   const workspaceSkillDirs = [];
   const workspacePluginDirs = [];
+  const workspaceRuleFiles = [];
+  const workspaceRuleDirs = [];
+  const workspaceAgentDirs = [];
   const resolvedWorkspace = workspaceDir ? path.resolve(workspaceDir) : '';
 
   if (resolvedWorkspace) {
+    workspaceRuleFiles.push(
+      path.join(resolvedWorkspace, 'GEMINI.md'),
+      path.join(resolvedWorkspace, 'AGENTS.md')
+    );
     for (const marker of ['.agents', '.agent', '_agents', '_agent']) {
       workspaceSkillDirs.push(path.join(resolvedWorkspace, marker, 'skills'));
       workspacePluginDirs.push(path.join(resolvedWorkspace, marker, 'plugins'));
+      workspaceRuleDirs.push(path.join(resolvedWorkspace, marker, 'rules'));
+      workspaceAgentDirs.push(path.join(resolvedWorkspace, marker, 'agents'));
     }
   }
 
@@ -47,11 +84,20 @@ export function resolveDiscoveryPaths({ homedir = os.homedir(), workspaceDir = '
     forbiddenConfigJson,
     deprecatedSkillsDir,
     globalSkillDirs,
+    builtinSkillDirs,
     globalPluginsDir,
+    builtinPluginsDirs,
     mcpConfigFiles,
     mcpMetadataDir,
+    globalRuleFiles,
+    globalRuleDirs,
+    globalAgentDirs,
+    builtinAgentDirs,
     workspaceSkillDirs,
     workspacePluginDirs,
+    workspaceRuleFiles,
+    workspaceRuleDirs,
+    workspaceAgentDirs,
   };
 }
 

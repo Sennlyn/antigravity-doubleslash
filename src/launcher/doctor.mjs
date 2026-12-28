@@ -49,8 +49,8 @@ export async function runDoctor(options) {
   checks.push({
     id: 'capability-index',
     ok: true,
-    label: 'Skill / MCP 本地索引',
-    detail: `可插入 Skills ${stats.slashSkills} 个（另 ${stats.autoOnlySkills} 个仅自动触发），MCP 服务 ${stats.totalMcps} 个${stats.usedCliPluginList ? '（已结合 agy plugin list 校验启用态）' : '（磁盘只读扫描模式）'}`,
+    label: 'Antigravity 能力索引',
+    detail: `Plugins ${stats.totalPlugins || 0}（官方 ${stats.officialPluginCount || 0}），Skills & Rules ${stats.skillsAndRulesCount ?? stats.slashSkills}（规则 ${stats.totalRules || 0}；推荐池另含插件内 Skill），Custom Agents ${stats.totalAgents || 0}，MCP Servers ${stats.totalMcps}${stats.usedCliPluginList ? '（已结合 agy plugin list 校验启用态）' : '（磁盘只读扫描模式）'}`,
     stats,
   });
 

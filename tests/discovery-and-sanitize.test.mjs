@@ -209,7 +209,14 @@ test('discoverCapabilities scans Skills/Plugins/MCPs, strips all secrets, and sk
   assert.equal(internalGuard.slashInsertable, false);
 
   const mcpNames = catalog.mcps.map((m) => m.name);
-  assert.deepEqual(mcpNames, ['browser-driver', 'data-kit-db']);
+  assert.deepEqual(mcpNames, ['browser-driver']);
+
+  const pluginNames = catalog.plugins.map((p) => p.name);
+  assert.deepEqual(pluginNames, ['data-kit']);
+  assert.equal(catalog.plugins[0].kind, 'plugin');
+  assert.equal(catalog.plugins[0].skillCount, 1);
+  assert.equal(catalog.plugins[0].mcpCount, 1);
+  assert.equal(catalog.stats.totalPlugins, 1);
 
   assert.ok(catalog.workspaceSignals.includes('typescript'));
 
@@ -301,6 +308,108 @@ test('UsageStore persists selection frequency and survives corrupt files', (t) =
   assert.deepEqual(storeRecovered.load(), {});
 });
 
+test('discoverCapabilities includes builtin skills/plugins, flags official marketplace items, and avoids MCP name collisions', (t) => {
+  const fakeHome = makeTempDir();
+  t.after(() => fs.rmSync(fakeHome, { recursive: true, force: true }));
+
+  // Builtin skill & builtin plugin
+  const builtinSkill = path.join(fakeHome, '.gemini', 'antigravity', 'builtin', 'skills', 'core-guide');
+  fs.mkdirSync(builtinSkill, { recursive: true });
+  fs.writeFileSync(
+    path.join(builtinSkill, 'SKILL.md'),
+    `---\nname: core-guide\ndescription: Built-in guide.\n---\n`,
+    'utf8'
+  );
+  fs.writeFileSync(path.join(builtinSkill, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>', 'utf8');
+
+  const builtinPlugin = path.join(fakeHome, '.gemini', 'antigravity', 'builtin', 'plugins', 'core-pack');
+  fs.mkdirSync(builtinPlugin, { recursive: true });
+  fs.writeFileSync(
+    path.join(builtinPlugin, 'plugin.json'),
+    JSON.stringify({ name: 'core-pack', displayName: 'Core Pack', description: 'Built-in bundle.' }),
+    'utf8'
+  );
+
+  // Official marketplace plugin + two third-party plugins both declaring MCP "host"
+  const pluginsRoot = path.join(fakeHome, '.gemini', 'config', 'plugins');
+  const offPlugin = path.join(pluginsRoot, 'official-kit');
+  fs.mkdirSync(path.join(offPlugin, 'skills', 'off-skill'), { recursive: true });
+  fs.writeFileSync(
+    path.join(offPlugin, 'plugin.json'),
+    JSON.stringify({ name: 'official-kit', displayName: 'Official Kit', description: 'Official tools.' }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(offPlugin, 'skills', 'off-skill', 'SKILL.md'),
+    `---\nname: off-skill\ndescription: Official skill.\n---\n`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(offPlugin, 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'off-mcp': { command: 'node' } } }),
+    'utf8'
+  );
+
+  for (const name of ['ext-a', 'ext-b']) {
+    const dir = path.join(pluginsRoot, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name, description: name }), 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'mcp_config.json'),
+      JSON.stringify({ mcpServers: { host: { command: 'node' } } }),
+      'utf8'
+    );
+  }
+
+  fs.writeFileSync(
+    path.join(fakeHome, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'off-mcp': { command: 'node' }, 'ext-srv': { command: 'node' } } }),
+    'utf8'
+  );
+  fs.writeFileSync(path.join(fakeHome, '.gemini', 'config', 'GEMINI.md'), '# Global Rules\nBe concise.', 'utf8');
+  const agentsDir = path.join(fakeHome, '.gemini', 'config', 'agents');
+  fs.mkdirSync(agentsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(agentsDir, 'reviewer.md'),
+    `---\nname: reviewer\ndescription: Custom review agent.\n---\n`,
+    'utf8'
+  );
+
+  const catalog = discoverCapabilities({
+    homedir: fakeHome,
+    queryPluginList: () => [
+      {
+        name: 'official-kit',
+        enabled: true,
+        source: 'antigravity-plugins-official',
+        path: offPlugin,
+        mcpServers: ['off-mcp'],
+      },
+    ],
+  });
+
+  // Builtin sorted first, then official, then third-party
+  assert.equal(catalog.plugins[0].name, 'core-pack');
+  assert.equal(catalog.plugins[0].officialTier, 2);
+  assert.equal(catalog.plugins[1].name, 'official-kit');
+  assert.equal(catalog.plugins[1].officialTier, 1);
+  assert.equal(catalog.plugins[1].mcpCount, 1);
+
+  assert.equal(catalog.skills[0].name, 'core-guide');
+  assert.equal(catalog.skills[0].officialTier, 2);
+  assert.ok(catalog.logoMap[catalog.skills[0].logoKey], 'Should pick up fallback logo.svg in builtin skill');
+  assert.equal(catalog.skills[1].name, 'off-skill');
+  assert.equal(catalog.skills[1].officialTier, 1);
+
+  // Active MCP Servers strictly match config/mcp_config.json, enriched with official plugin ownership
+  assert.deepEqual(catalog.mcps.map((m) => m.name), ['off-mcp', 'ext-srv']);
+  assert.equal(catalog.mcps[0].officialTier, 1);
+  assert.equal(catalog.rules.length, 1);
+  assert.equal(catalog.agents.length, 1);
+  assert.equal(catalog.agents[0].name, 'reviewer');
+  assert.equal(catalog.stats.skillsAndRulesCount, 2); // 1 builtin standalone skill + 1 rule (plugin skill excluded)
+});
+
 test('extractConciseSummary keeps full multi-sentence descriptions and user descriptions.json overrides safely', (t) => {
   const fakeHome = makeTempDir();
   const dataDir = makeTempDir();
@@ -321,6 +430,13 @@ test('extractConciseSummary keeps full multi-sentence descriptions and user desc
   assert.deepEqual(loadUserDescriptionOverrides({ dataDir }), {});
 
   // Valid override applies and redacts inline credentials
+  const cfgDir = path.join(fakeHome, '.gemini', 'config');
+  fs.mkdirSync(cfgDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(cfgDir, 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'sample-srv': { command: 'node' } } }),
+    'utf8'
+  );
   const mcpDir = path.join(fakeHome, '.gemini', 'antigravity', 'mcp', 'sample-srv');
   fs.mkdirSync(mcpDir, { recursive: true });
   fs.writeFileSync(

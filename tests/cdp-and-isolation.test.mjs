@@ -288,7 +288,7 @@ function createSimulatedDomEnvironment() {
           const lb = mk('lang-btn', 'button');
           lb.dataset.lang = lang;
         }
-        for (const tab of ['recommended', 'skill', 'mcp']) {
+        for (const tab of ['recommended', 'plugin', 'skill_rule', 'agent', 'mcp']) {
           const btn = mk('tab-btn', 'button');
           btn.dataset.tab = tab;
           const cnt = new MiniElement('span', this.ownerDocument);
@@ -553,7 +553,8 @@ test('Injected IIFE bundle is idempotent, isolated in Shadow DOM, ignores non-ch
   assert.equal(pickerApi.getStatus().isOpen, true);
   assert.equal(hostEl.getAttribute('data-select-popup'), '');
 
-  // Switch to Skill tab (recommended -> skill) and check both alpha-ui and beta-test
+  // Switch to Skills & Rules tab (recommended -> plugin -> skill_rule) and check both alpha-ui and beta-test
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
   const spaceEv1 = new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput });
   win.dispatchEvent(spaceEv1);
@@ -562,7 +563,8 @@ test('Injected IIFE bundle is idempotent, isolated in Shadow DOM, ignores non-ch
   win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowDown', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
-  // Switch to MCP tab (skill -> mcp) and check gamma-browser
+  // Switch to MCP tab (skill_rule -> agent -> mcp) and check gamma-browser
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: 'Tab', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
@@ -734,9 +736,11 @@ test('Lexical contenteditable composer triggers on capture-phase input, preserve
   assert.equal(oldDestroyed, true, 'Must destroy stale previous version before re-mounting');
 
   const api = win[GLOBAL_NAMESPACE];
-  assert.equal(api.version, '0.4.0');
+  assert.equal(api.version, '0.7.0');
   // Verify NO glass backdrop-filter blur anywhere in the stylesheet (solid Apple ceramic/graphite material)
   assert.equal(/backdrop-filter/i.test(PICKER_SHADOW_STYLES), false, 'Stylesheet must not use backdrop-filter blur');
+  assert.match(PICKER_SHADOW_STYLES, /height:\s*52px;/, 'Rows must use uniform fixed height');
+  assert.match(PICKER_SHADOW_STYLES, /\.desc-popover\s*\{/, 'Floating hover popover styles must be present');
   lexicalEl.focus();
 
   // Verify CAPTURE-phase-only input event triggers popup (bubble listener would miss it!)

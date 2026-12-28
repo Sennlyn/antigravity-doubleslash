@@ -254,7 +254,7 @@ export function createRanker(
   function rank({
     draftText = '',
     query = '',
-    category = 'recommended', // 'recommended' | 'skill' | 'mcp'
+    category = 'recommended', // 'recommended' | 'plugin' | 'skill_rule' | 'skill' | 'agent' | 'mcp'
     includeNonSlashSkills = false,
     usageOverride = null,
     limit = 40,
@@ -271,7 +271,18 @@ export function createRanker(
       if (item.kind === 'skill' && !item.slashInsertable && !includeNonSlashSkills) {
         continue;
       }
+      if (category === 'plugin' && item.kind !== 'plugin') continue;
       if (category === 'skill' && item.kind !== 'skill') continue;
+      if (
+        category === 'skill_rule' &&
+        !(
+          item.kind === 'rule' ||
+          (item.kind === 'skill' && item.source !== 'plugin')
+        )
+      ) {
+        continue;
+      }
+      if (category === 'agent' && item.kind !== 'agent') continue;
       if (category === 'mcp' && item.kind !== 'mcp') continue;
 
       const qScore = scoreQueryFilter(item, query);
@@ -280,13 +291,19 @@ export function createRanker(
       const draftScore = scoreDraftBm25(doc, draftTokens, rawDraftLower);
       const usageBonus = getUsageBonus(activeUsage[item.id]);
       const sourceBonus = item.source === 'workspace' ? 0.35 : 0;
+      const officialTier = item.officialTier || (item.isOfficial ? 1 : 0);
+      const officialBoost =
+        category === 'recommended'
+          ? officialTier === 2 ? 0.35 : officialTier === 1 ? 0.2 : 0
+          : officialTier === 2 ? 1.4 : officialTier === 1 ? 0.9 : 0;
 
       const totalScore =
         (hasQuery ? qScore * 1.4 : 0) +
         draftScore * 2.2 +
         usageBonus * 1.25 +
         doc.wsBonus +
-        sourceBonus;
+        sourceBonus +
+        officialBoost;
 
       scored.push({
         item,
@@ -294,11 +311,22 @@ export function createRanker(
         draftScore,
         queryScore: qScore,
         usageBonus,
+        officialTier,
       });
     }
 
     scored.sort((a, bItem) => {
+      // In dedicated category tabs (Skill / Plugin / MCP) without explicit query,
+      // place Antigravity built-in & official entries first when neither item strongly matches draft text.
+      if (category !== 'recommended' && !hasQuery) {
+        const strongA = a.draftScore >= 0.5;
+        const strongB = bItem.draftScore >= 0.5;
+        if (strongA === strongB && a.officialTier !== bItem.officialTier) {
+          return bItem.officialTier - a.officialTier;
+        }
+      }
       if (Math.abs(bItem.score - a.score) > 1e-6) return bItem.score - a.score;
+      if (a.officialTier !== bItem.officialTier) return bItem.officialTier - a.officialTier;
       return a.item.name.localeCompare(bItem.item.name);
     });
 

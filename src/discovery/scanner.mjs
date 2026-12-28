@@ -135,6 +135,8 @@ function scanSkillsDirectory(
     pluginDisplayName = '',
     pluginPath = '',
     pluginLogoKey = '',
+    isOfficial = false,
+    officialTier = 0,
     registerLogo = () => '',
     homedir,
     visited,
@@ -165,10 +167,17 @@ function scanSkillsDirectory(
     const summary = extractConciseSummary(rawDesc, redactInlineSecrets(body), 1200);
 
     let logoKey = pluginLogoKey;
+    const logoCandidates = [];
     if (typeof attributes.logo === 'string' && attributes.logo.trim()) {
-      const resolvedSkillLogo = resolveLogoAsset(attributes.logo, sub.path);
+      logoCandidates.push(attributes.logo);
+    }
+    logoCandidates.push('logo.svg', 'assets/logo.svg');
+    for (const candidate of logoCandidates) {
+      if (logoKey && candidate !== attributes.logo) break;
+      const resolvedSkillLogo = resolveLogoAsset(candidate, sub.path);
       if (resolvedSkillLogo) {
         logoKey = registerLogo(`skill:${cleanName}`, resolvedSkillLogo);
+        break;
       }
     }
 
@@ -183,8 +192,10 @@ function scanSkillsDirectory(
           : cleanName,
       description: summary || `调用 /${cleanName} 技能工作流`,
       fullDescription: trimmedFull && trimmedFull !== summary ? trimmedFull : '',
-      source, // 'workspace' | 'global' | 'plugin'
+      source, // 'builtin' | 'workspace' | 'global' | 'plugin'
       sourceLabel,
+      isOfficial: Boolean(isOfficial || officialTier > 0),
+      officialTier, // 2 = Antigravity builtin, 1 = official marketplace plugin, 0 = third-party/user
       pluginName,
       pluginDisplayName,
       pluginPath,
@@ -259,8 +270,97 @@ export function loadUserDescriptionOverrides({ dataDir, platform, env, homedir }
   }
 }
 
+function scanRuleFile(filePath, { source, sourceLabel, homedir }) {
+  const raw = safeReadTextFile(filePath, { homedir, maxBytes: 128 * 1024 });
+  if (!raw) return null;
+  const { attributes, body } = parseSkillFrontmatter(raw);
+  const baseName = path.basename(filePath);
+  const titleMatch = /^#\s+(.+)$/m.exec(body || raw);
+  const displayName =
+    typeof attributes.name === 'string' && attributes.name.trim()
+      ? attributes.name.trim()
+      : titleMatch
+        ? titleMatch[1].trim().slice(0, 48)
+        : baseName;
+  const rawDesc =
+    typeof attributes.description === 'string' ? redactInlineSecrets(attributes.description) : '';
+  const summary = extractConciseSummary(rawDesc, redactInlineSecrets(body || raw), 800);
+  const scopePrefix = source === 'workspace' ? 'ws' : 'global';
+  return {
+    id: `rule:${scopePrefix}:${baseName}`,
+    kind: 'rule',
+    name: `${source === 'workspace' ? 'workspace/' : ''}${baseName}`,
+    displayName: `${baseName}${displayName && displayName !== baseName ? ` · ${displayName}` : ''}`,
+    description: summary || `规则文件 ${baseName}`,
+    fullDescription: '',
+    source,
+    sourceLabel,
+    isOfficial: false,
+    officialTier: 0,
+    definitionPath: filePath,
+    slashInsertable: true,
+    keywords: [baseName, 'rule', '规则', displayName].filter(Boolean),
+  };
+}
+
+function scanAgentsDirectory(agentsDir, { source, sourceLabel, isOfficial = false, officialTier = 0, homedir }) {
+  const results = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(agentsDir, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(agentsDir, entry.name);
+    if (!entry.isFile() || !/\.(md|json)$/i.test(entry.name)) continue;
+    const raw = safeReadTextFile(full, { homedir, maxBytes: 128 * 1024 });
+    if (!raw) continue;
+    const base = path.basename(entry.name, path.extname(entry.name));
+    let name = base;
+    let desc = '';
+    if (entry.name.endsWith('.json')) {
+      try {
+        const parsed = parseJsonc(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.name === 'string' && parsed.name.trim()) name = parsed.name.trim();
+          if (typeof parsed.description === 'string') desc = redactInlineSecrets(parsed.description);
+        }
+      } catch {
+        continue;
+      }
+    } else {
+      const { attributes, body } = parseSkillFrontmatter(raw);
+      if (typeof attributes.name === 'string' && attributes.name.trim()) name = attributes.name.trim();
+      desc = extractConciseSummary(
+        typeof attributes.description === 'string' ? redactInlineSecrets(attributes.description) : '',
+        redactInlineSecrets(body),
+        800
+      );
+    }
+    results.push({
+      id: `agent:${name}`,
+      kind: 'agent',
+      name,
+      displayName: name,
+      description: desc || `自定义 Agent ${name}`,
+      fullDescription: '',
+      source,
+      sourceLabel,
+      isOfficial: Boolean(isOfficial || officialTier > 0),
+      officialTier,
+      definitionPath: full,
+      slashInsertable: true,
+      keywords: [name, 'agent'].filter(Boolean),
+    });
+  }
+  return results;
+}
+
 /**
- * Discovers all local Skills, Plugins, and MCP servers in read-only mode with full fault tolerance.
+ * Discovers all local Plugins, Skills & Rules, Custom Agents, and MCP Servers matching Antigravity's
+ * Installed view in read-only mode with full fault tolerance.
  */
 export function discoverCapabilities({
   homedir = os.homedir(),
@@ -272,21 +372,26 @@ export function discoverCapabilities({
   const descriptionOverrides = loadUserDescriptionOverrides({ dataDir, homedir });
   const cliPlugins = typeof queryPluginList === 'function' ? queryPluginList() : null;
 
-  // Map CLI plugin enabled states by directory basename and manifest name
+  // Map CLI plugin enabled states & official marketplace sources by directory basename and manifest name
   const cliPluginState = new Map();
-  const cliMcpServers = new Map(); // serverName -> { pluginName, pluginPath, pluginDisplayName }
+  const cliPluginSource = new Map();
+  const cliMcpServers = new Map(); // serverName -> { pluginName, pluginPath, pluginDisplayName, officialTier }
   if (Array.isArray(cliPlugins)) {
     for (const entry of cliPlugins) {
       if (!entry || typeof entry !== 'object') continue;
       const enabled = entry.enabled !== false;
       const pName = typeof entry.name === 'string' ? entry.name.trim() : '';
       const pPath = typeof entry.path === 'string' ? entry.path.trim() : '';
+      const pSource = typeof entry.source === 'string' ? entry.source.trim() : '';
       if (pName) {
         cliPluginState.set(`name:${pName}`, enabled);
+        if (pSource) cliPluginSource.set(`name:${pName}`, pSource);
       }
       if (pPath) {
         cliPluginState.set(`dir:${path.basename(pPath)}`, enabled);
+        if (pSource) cliPluginSource.set(`dir:${path.basename(pPath)}`, pSource);
       }
+      const entryOfficialTier = pSource === 'antigravity-plugins-official' ? 1 : 0;
       if (enabled && Array.isArray(entry.mcpServers)) {
         for (const serverName of entry.mcpServers) {
           if (typeof serverName === 'string' && serverName.trim()) {
@@ -299,6 +404,7 @@ export function discoverCapabilities({
               pluginPath: pPath,
               pluginDisplayName: pName,
               pluginMcpCount: entry.mcpServers.length,
+              officialTier: entryOfficialTier,
             });
           }
         }
@@ -308,8 +414,27 @@ export function discoverCapabilities({
 
   const visitedSkillRealpaths = new Set();
   const rawSkills = [];
-  const rawMcpEntries = new Map(); // serverName -> { name, source, sourceLabel, pluginName, pluginDisplayName, pluginPath, pluginLogoKey, pluginMcpCount, description }
+  const rawPlugins = [];
+  const rawRules = [];
+  const rawAgents = [];
+  const pluginMcpLookup = new Map(); // serverName -> plugin meta (used to enrich config/mcp_config.json entries & plugin stats)
+  const rawMcpEntries = new Map(); // serverName -> active configured MCP entry from mcp_config.json
   const logoMap = {}; // deduplicated logoKey -> https:// URL or safe data:image/... URI
+
+  const formatPluginSourceLabel = (scope, skillCount, mcpCount, officialTier = 0) => {
+    const parts = [];
+    if (skillCount > 0) parts.push(`${skillCount} Skill`);
+    if (mcpCount > 0) parts.push(`${mcpCount} MCP`);
+    const prefix =
+      officialTier === 2
+        ? '官方内置'
+        : officialTier === 1
+          ? '官方插件'
+          : scope === 'workspace'
+            ? '工作区插件'
+            : '插件';
+    return parts.length > 0 ? `${prefix} · ${parts.join(' · ')}` : prefix;
+  };
 
   const registerLogo = (key, logoUrl) => {
     if (!key || !logoUrl) return '';
@@ -325,6 +450,10 @@ export function discoverCapabilities({
     } else {
       if (!existing.description && info.description) existing.description = info.description;
       if (!existing.pluginLogoKey && info.pluginLogoKey) existing.pluginLogoKey = info.pluginLogoKey;
+      if ((info.officialTier || 0) > (existing.officialTier || 0)) {
+        existing.officialTier = info.officialTier;
+        existing.isOfficial = true;
+      }
       if (!existing.pluginPath && info.pluginPath) {
         existing.pluginPath = info.pluginPath;
         existing.pluginDisplayName = info.pluginDisplayName || info.pluginName || existing.pluginDisplayName;
@@ -378,6 +507,18 @@ export function discoverCapabilities({
       }
       if (!enabled) continue;
 
+      const cliSource =
+        cliPluginSource.get(`dir:${pDir.name}`) ||
+        cliPluginSource.get(`name:${pluginName}`) ||
+        (typeof manifest.source === 'string' ? manifest.source.trim() : '');
+      const officialTier =
+        scope === 'builtin'
+          ? 2
+          : cliSource === 'antigravity-plugins-official'
+            ? 1
+            : 0;
+      const isOfficial = officialTier > 0;
+
       const resolvedPluginLogo =
         typeof manifest.logo === 'string' ? resolveLogoAsset(manifest.logo, pDir.path) : '';
       const pluginLogoKey = resolvedPluginLogo
@@ -385,15 +526,23 @@ export function discoverCapabilities({
         : '';
 
       const sourceLabel =
-        scope === 'workspace' ? `工作区插件 · ${pluginDisplayName}` : `插件 · ${pluginDisplayName}`;
+        officialTier === 2
+          ? `官方内置 · ${pluginDisplayName}`
+          : officialTier === 1
+            ? `官方 · ${pluginDisplayName}`
+            : scope === 'workspace'
+              ? `工作区插件 · ${pluginDisplayName}`
+              : `插件 · ${pluginDisplayName}`;
 
       const pluginSkills = scanSkillsDirectory(path.join(pDir.path, 'skills'), {
-        source: scope === 'workspace' ? 'workspace' : 'plugin',
+        source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
         sourceLabel,
         pluginName,
         pluginDisplayName,
         pluginPath,
         pluginLogoKey,
+        isOfficial,
+        officialTier,
         registerLogo,
         homedir,
         visited: visitedSkillRealpaths,
@@ -401,30 +550,81 @@ export function discoverCapabilities({
       rawSkills.push(...pluginSkills);
 
       const pluginMcpRaw = safeReadTextFile(path.join(pDir.path, 'mcp_config.json'), { homedir });
-      if (pluginMcpRaw) {
-        const servers = extractSafeMcpServersFromConfigText(pluginMcpRaw);
+      const servers = pluginMcpRaw ? extractSafeMcpServersFromConfigText(pluginMcpRaw) : [];
+      const pluginDesc =
+        typeof manifest.description === 'string'
+          ? extractConciseSummary(redactInlineSecrets(manifest.description), '', 1000)
+          : '';
+      if (servers.length > 0) {
         for (const srv of servers) {
-          registerMcp(srv.name, {
+          pluginMcpLookup.set(srv.name, {
             name: srv.name,
-            description:
-              srv.description ||
-              (typeof manifest.description === 'string'
-                ? extractConciseSummary(redactInlineSecrets(manifest.description), '', 1000)
-                : ''),
-            source: scope === 'workspace' ? 'workspace' : 'plugin',
+            description: srv.description || pluginDesc,
+            source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
             sourceLabel,
             pluginName,
             pluginDisplayName,
             pluginPath,
             pluginLogoKey,
             pluginMcpCount: servers.length,
+            isOfficial,
+            officialTier,
           });
         }
       }
+
+      rawPlugins.push({
+        id: `plugin:${pluginName}`,
+        kind: 'plugin',
+        name: pluginName,
+        displayName: pluginDisplayName,
+        description:
+          pluginDesc ||
+          (pluginSkills.length > 0 || servers.length > 0
+            ? `插件套件：包含 ${pluginSkills.length} 个 Skill、${servers.length} 个 MCP 服务`
+            : `插件 ${pluginDisplayName}`),
+        fullDescription: '',
+        source: scope === 'builtin' ? 'builtin' : scope === 'workspace' ? 'workspace' : 'plugin',
+        sourceLabel: formatPluginSourceLabel(scope, pluginSkills.length, servers.length, officialTier),
+        isOfficial,
+        officialTier,
+        pluginName,
+        pluginDisplayName,
+        pluginPath,
+        pluginMcpCount: servers.length,
+        skillCount: pluginSkills.length,
+        mcpCount: servers.length,
+        logoKey: pluginLogoKey,
+        slashInsertable: true,
+        keywords: [
+          pluginName,
+          pluginDisplayName,
+          ...pluginSkills.map((s) => s.name),
+          ...servers.map((s) => s.name),
+        ].filter(Boolean),
+      });
     }
   };
 
-  // 1. Workspace skills & workspace plugins (highest priority)
+  // 0. Antigravity official built-in skills & plugins (highest official priority)
+  for (const builtinSkillDir of paths.builtinSkillDirs || []) {
+    rawSkills.push(
+      ...scanSkillsDirectory(builtinSkillDir, {
+        source: 'builtin',
+        sourceLabel: '官方内置',
+        isOfficial: true,
+        officialTier: 2,
+        registerLogo,
+        homedir,
+        visited: visitedSkillRealpaths,
+      })
+    );
+  }
+  for (const builtinPluginDir of paths.builtinPluginsDirs || []) {
+    scanPluginsRoot(builtinPluginDir, 'builtin');
+  }
+
+  // 1. Workspace skills & workspace plugins (override non-builtin names cleanly)
   for (const wsSkillDir of paths.workspaceSkillDirs) {
     rawSkills.push(
       ...scanSkillsDirectory(wsSkillDir, {
@@ -458,7 +658,7 @@ export function discoverCapabilities({
   // 3. Global plugins
   scanPluginsRoot(paths.globalPluginsDir, 'global');
 
-  // Deduplicate skills preserving discovery precedence (workspace -> global -> plugin)
+  // Deduplicate skills & plugins preserving discovery precedence (workspace -> global -> plugin)
   const skillMap = new Map();
   for (const skill of rawSkills) {
     if (!skillMap.has(skill.name)) {
@@ -467,74 +667,123 @@ export function discoverCapabilities({
   }
   const skills = [...skillMap.values()];
 
-  // 4. Global mcp_config.json files (strictly sanitized)
+  const pluginMap = new Map();
+  for (const plg of rawPlugins) {
+    if (!pluginMap.has(plg.name)) {
+      pluginMap.set(plg.name, plg);
+    }
+  }
+  const plugins = [...pluginMap.values()];
+
+  // 4. Global mcp_config.json servers ONLY (matches Antigravity Installed -> MCP Servers exactly)
   for (const mcpCfgPath of paths.mcpConfigFiles) {
     const raw = safeReadTextFile(mcpCfgPath, { homedir });
     if (!raw) continue;
     const servers = extractSafeMcpServersFromConfigText(raw);
     for (const srv of servers) {
+      const ownerPlugin = pluginMcpLookup.get(srv.name);
       registerMcp(srv.name, {
         name: srv.name,
-        description: srv.description,
-        source: 'global',
-        sourceLabel: '全局配置',
-        pluginName: '',
+        description: srv.description || ownerPlugin?.description || '',
+        source: ownerPlugin ? ownerPlugin.source : 'global',
+        sourceLabel: ownerPlugin ? ownerPlugin.sourceLabel : '全局配置',
+        pluginName: ownerPlugin?.pluginName || '',
+        pluginDisplayName: ownerPlugin?.pluginDisplayName || '',
+        pluginPath: ownerPlugin?.pluginPath || '',
+        pluginLogoKey: ownerPlugin?.pluginLogoKey || '',
+        pluginMcpCount: ownerPlugin?.pluginMcpCount || 0,
+        isOfficial: Boolean(ownerPlugin?.isOfficial),
+        officialTier: ownerPlugin?.officialTier || 0,
       });
     }
   }
 
-  // 5. CLI-reported enabled plugin MCP servers
-  for (const [serverKey, info] of cliMcpServers.entries()) {
-    const targetName = info.rawServerName && !rawMcpEntries.has(info.rawServerName)
-      ? info.rawServerName
-      : serverKey;
-    registerMcp(targetName, {
-      name: targetName,
-      description: '',
-      source: info.pluginName ? 'plugin' : 'global',
-      sourceLabel: info.pluginDisplayName ? `插件 · ${info.pluginDisplayName}` : '全局',
-      pluginName: info.pluginName || '',
-      pluginDisplayName: info.pluginDisplayName || info.pluginName || '',
-      pluginPath: info.pluginPath || '',
-      pluginMcpCount: info.pluginMcpCount || 1,
+  // 5. Enrich active MCP servers with metadata tool schemas & instructions.md
+  //    (Never register stale cache dirs as active servers!)
+  const metadataByServer = scanMcpMetadataDirectory(paths.mcpMetadataDir, { homedir });
+
+  // 6. Global & workspace Rules (GEMINI.md / AGENTS.md / rules/*.md)
+  const visitedRuleRealpaths = new Set();
+  const addRuleIfNew = (filePath, opts) => {
+    try {
+      if (!fs.existsSync(filePath)) return;
+      const real = fs.realpathSync(filePath);
+      if (visitedRuleRealpaths.has(real)) return;
+      visitedRuleRealpaths.add(real);
+      const item = scanRuleFile(filePath, opts);
+      if (item) rawRules.push(item);
+    } catch {
+      // Ignore unreadable rule file
+    }
+  };
+  for (const rf of paths.globalRuleFiles || []) {
+    addRuleIfNew(rf, {
+      source: 'global',
+      sourceLabel: rf.includes(`${path.sep}config${path.sep}`) ? '全局规则 · config' : '全局规则',
+      homedir,
     });
   }
-
-  // 6. Enrich with ~/.gemini/antigravity/mcp/<serverName>/ tool schemas & instructions.md
-  //    Match both bare `<serverName>` and plugin-namespaced `<pluginName>_<serverName>` directories,
-  //    and avoid registering duplicate standalone entries for already-claimed namespaced dirs.
-  const metadataByServer = scanMcpMetadataDirectory(paths.mcpMetadataDir, { homedir });
-  const claimedMetadataKeys = new Set();
-
-  for (const [serverName, entry] of rawMcpEntries.entries()) {
-    const namespacedKey = entry.pluginName ? `${entry.pluginName}_${serverName}` : '';
-    if (namespacedKey && metadataByServer.has(namespacedKey)) {
-      claimedMetadataKeys.add(namespacedKey);
-    } else if (metadataByServer.has(serverName)) {
-      claimedMetadataKeys.add(serverName);
+  for (const rd of paths.globalRuleDirs || []) {
+    try {
+      for (const entry of fs.readdirSync(rd, { withFileTypes: true })) {
+        if (entry.isFile() && /\.(md|txt)$/i.test(entry.name) && !entry.name.startsWith('.')) {
+          addRuleIfNew(path.join(rd, entry.name), { source: 'global', sourceLabel: '全局规则', homedir });
+        }
+      }
+    } catch {
+      // Ignore missing rules dir
+    }
+  }
+  for (const rf of paths.workspaceRuleFiles || []) {
+    addRuleIfNew(rf, { source: 'workspace', sourceLabel: '工作区规则', homedir });
+  }
+  for (const rd of paths.workspaceRuleDirs || []) {
+    try {
+      for (const entry of fs.readdirSync(rd, { withFileTypes: true })) {
+        if (entry.isFile() && /\.(md|txt)$/i.test(entry.name) && !entry.name.startsWith('.')) {
+          addRuleIfNew(path.join(rd, entry.name), { source: 'workspace', sourceLabel: '工作区规则', homedir });
+        }
+      }
+    } catch {
+      // Ignore
     }
   }
 
-  for (const [metaKey, meta] of metadataByServer.entries()) {
-    if (claimedMetadataKeys.has(metaKey)) continue;
-    if (!rawMcpEntries.has(metaKey) && (meta.tools.length > 0 || meta.instructionsSummary)) {
-      registerMcp(metaKey, {
-        name: metaKey,
-        description: meta.instructionsSummary,
-        source: 'metadata',
-        sourceLabel: '本地 MCP',
-        pluginName: '',
-        pluginDisplayName: '',
-        pluginPath: '',
-        pluginMcpCount: 0,
-      });
-    }
+  // 7. Custom Agents (builtin / global / workspace)
+  for (const ad of paths.builtinAgentDirs || []) {
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'builtin', sourceLabel: '官方内置', isOfficial: true, officialTier: 2, homedir }));
   }
+  for (const ad of paths.globalAgentDirs || []) {
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'global', sourceLabel: '全局 Agent', homedir }));
+  }
+  for (const ad of paths.workspaceAgentDirs || []) {
+    rawAgents.push(...scanAgentsDirectory(ad, { source: 'workspace', sourceLabel: '工作区 Agent', homedir }));
+  }
+  const agentMap = new Map();
+  for (const ag of rawAgents) {
+    if (!agentMap.has(ag.name)) agentMap.set(ag.name, ag);
+  }
+  const agents = [...agentMap.values()];
 
-  // Apply optional user-local official descriptions override to skills (e.g. from ~/.local/share/agy-slash-multi-picker/descriptions.json)
+  // Apply optional user-local official descriptions override to skills, plugins & rules
   for (const s of skills) {
     if (descriptionOverrides[s.id]) {
       s.description = descriptionOverrides[s.id];
+    }
+  }
+  for (const p of plugins) {
+    if (descriptionOverrides[p.id]) {
+      p.description = descriptionOverrides[p.id];
+    }
+  }
+  for (const r of rawRules) {
+    if (descriptionOverrides[r.id]) {
+      r.description = descriptionOverrides[r.id];
+    }
+  }
+  for (const a of agents) {
+    if (descriptionOverrides[a.id]) {
+      a.description = descriptionOverrides[a.id];
     }
   }
 
@@ -580,6 +829,8 @@ export function discoverCapabilities({
       source: entry.source === 'metadata' ? 'global' : entry.source,
       sourceLabel:
         tools.length > 0 ? `${entry.sourceLabel} · ${tools.length} 工具` : entry.sourceLabel,
+      isOfficial: Boolean(entry.isOfficial || (entry.officialTier || 0) > 0),
+      officialTier: entry.officialTier || 0,
       pluginName: entry.pluginName || '',
       pluginDisplayName: entry.pluginDisplayName || '',
       pluginPath: entry.pluginPath || '',
@@ -592,22 +843,42 @@ export function discoverCapabilities({
     });
   }
 
-  skills.sort((a, b) => a.name.localeCompare(b.name));
-  mcps.sort((a, b) => a.name.localeCompare(b.name));
+  const byOfficialThenName = (a, b) => {
+    const tierDiff = (b.officialTier || 0) - (a.officialTier || 0);
+    if (tierDiff !== 0) return tierDiff;
+    return a.name.localeCompare(b.name);
+  };
+  skills.sort(byOfficialThenName);
+  plugins.sort(byOfficialThenName);
+  rawRules.sort(byOfficialThenName);
+  agents.sort(byOfficialThenName);
+  mcps.sort(byOfficialThenName);
 
+  const standaloneSkills = skills.filter((s) => s.source !== 'plugin');
   const workspaceSignals = detectWorkspaceSignals(paths.workspaceDir);
 
   return {
-    items: [...skills, ...mcps],
+    items: [...plugins, ...skills, ...rawRules, ...agents, ...mcps],
+    plugins,
     skills,
+    rules: rawRules,
+    agents,
     mcps,
     logoMap,
     workspaceSignals,
     stats: {
+      totalPlugins: plugins.length,
+      officialPluginCount: plugins.filter((p) => p.isOfficial).length,
       totalSkills: skills.length,
+      standaloneSkillCount: standaloneSkills.length,
+      totalRules: rawRules.length,
+      skillsAndRulesCount: standaloneSkills.filter((s) => s.slashInsertable).length + rawRules.length,
       slashSkills: skills.filter((s) => s.slashInsertable).length,
       autoOnlySkills: skills.filter((s) => !s.slashInsertable).length,
+      officialSkillCount: skills.filter((s) => s.isOfficial).length,
+      totalAgents: agents.length,
       totalMcps: mcps.length,
+      officialMcpCount: mcps.filter((m) => m.isOfficial).length,
       officialLogoCount: Object.keys(logoMap).length,
       usedCliPluginList: Array.isArray(cliPlugins),
     },
