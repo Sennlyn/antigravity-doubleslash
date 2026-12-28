@@ -1,167 +1,283 @@
-# DoubleSlash (`antigravity-doubleslash`)
+<div align="center">
 
-面向 **Google Antigravity 桌面端（Electron）** 的零侵入本地伴随工具：在聊天主输入框中输入 `//` 时就地弹出悬浮面板，结合当前草稿内容实时推荐本机已安装的 **Skills** 与 **MCP 服务**，支持键盘/鼠标多选并一次性同步回输入框。
+<img src="docs/assets/hero-banner.svg" alt="DoubleSlash — Google Antigravity 输入框 // 多选推荐器" width="100%" />
 
-## 分发形态与安全边界说明
+<p>
+  <strong><a href="README.md">简体中文</a></strong> · <a href="README.en.md">English</a>
+</p>
 
-1. **并非 Marketplace 原生插件**：Antigravity 原生插件（`plugin.json`）与 `hooks.json` 生命周期仅在消息发送后执行，不提供聊天主输入框按键拦截或悬浮弹窗接口。本工具作为**独立本地伴随工具（启动脚本 + 本地 CDP 挂载进程）**运行。
-2. **零侵入客户端与配置**：
-   - 不修改 Antigravity 安装目录（如 macOS `/Applications/Antigravity.app`、`app.asar` 及代码签名）。
-   - 对 `~/.gemini/config/` 与 `~/.gemini/antigravity/mcp/` 仅做只读扫描；禁止读取或修改 `~/.gemini/config/config.json`；解析 `mcp_config.json` 时自动剥离 `env`、`headers`、`token`、`key`、`args` 等凭据字段。
-   - **受控外部能力（零模型 Token）**：默认启用实时按需谷歌翻译（在 `start` 常驻守护模式下，打开面板或筛选列表时对当前可见的未缓存英文条目通过 `POST` 请求实时补译并流式回填；仅发送已脱敏的英文功能说明，绝不发送 `env`/`headers`/`token`/`config.json` 或聊天草稿），结果永久缓存至 `~/.local/share/agy-slash-multi-picker/translations-zh.json`，断网自动回退原文；列表采用等高紧凑行（`52px`）两行摘要排布，鼠标悬浮在被折叠的说明文字上时自动弹出悬浮卡片展示全文。同时支持在用户本地数据目录放置可选的 `descriptions.json`（键为 `skill:<name>`、`plugin:<name>` 或 `mcp:<server>`）以覆盖官方/自定义中文说明。面板优先展示插件 `plugin.json` / Skill 声明的官方图标（本地 `.svg`/`.png` 经安全校验后转为 `data:` URI 去重下发，`https://` 官方图标加载失败自动回退内置 SVG）。若需严格 100% 离线，可传 `--no-translate`（或设环境变量 `AGY_NO_TRANSLATE=1`），面板内也提供 `中 / EN` 实时切换开关。
-3. **`--remote-debugging-port` 本地安全边界**：
-   - 本工具通过独立启动脚本传入 `--remote-debugging-port`（默认 `9223`，强制仅绑定回环地址 `127.0.0.1`，拒绝 `0.0.0.0` 或外部地址）。
-   - **风险提示**：开启本地调试端口期间，本机当前系统用户权限下的其他本地进程在理论上也可连接 `127.0.0.1:<port>` 访问渲染器调试接口。使用完毕后若无需继续使用，可按下方「卸载与恢复默认状态」退出并正常重开 Antigravity。
+<p>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.4-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
+  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
+  <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B%20(arm64)-1D1D1F?style=flat-square&logo=apple&logoColor=white" />
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-6E6E73?style=flat-square" /></a>
+</p>
 
-## 环境要求
+<p>
+  面向 <strong>Google Antigravity 桌面端（Electron）</strong> 的零侵入本地伴随工具。<br/>
+  在聊天输入框中输入 <code>//</code>，结合当前草稿实时推荐本机已安装的 <strong>Plugins、Skills、Rules、Agents 与 MCP 服务</strong>，跨分类多选并一键插入官方原生胶囊。
+</p>
 
-- **Node.js `>= 18.0.0`**（纯原生 ESM 实现，**零第三方依赖**，下载或克隆仓库后无需执行 `npm install` 即可直接运行）。
-- **Google Antigravity 桌面端**（支持 macOS；核心 Node 代码跨平台，附带 Windows PowerShell 与 Linux 启动脚本扩展位）。
+<p>
+  <a href="#效果演示">效果演示</a> ·
+  <a href="#核心创新与特性">核心创新</a> ·
+  <a href="#下载与快速开始">下载安装</a> ·
+  <a href="#ai-推荐配置建议">AI 配置建议</a> ·
+  <a href="#cli-命令与环境变量">CLI 参考</a> ·
+  <a href="#安全边界与信任说明">安全边界</a> ·
+  <a href="CHANGELOG.md">更新日志</a>
+</p>
 
-## macOS 菜单栏应用（`DoubleSlash.app`）
+</div>
 
-如果你希望以桌面应用形态使用（无需每次开终端敲命令），仓库 `apps/macos/` 提供零第三方依赖的原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，体积约 `1.6 MB`）：
+---
+
+## 效果演示
+
+> 以下两张截图均由本仓库真实的 Shadow DOM 界面通过无头 Chrome 在 `2×` Retina 下渲染，使用完全合成的通用示例数据，不包含任何个人插件或私有配置。
+
+### 浅色瓷白主题 · 本地增强推荐与跨类多选
+
+<img src="docs/assets/picker-light.png" alt="DoubleSlash 浅色瓷白主题：本地增强推荐与跨类多选" width="100%" />
+
+### 深色石墨主题 · AI 语义重排与悬浮详情卡
+
+<img src="docs/assets/picker-dark.png" alt="DoubleSlash 深色石墨主题：AI 智能推荐与悬浮详情卡" width="100%" />
+
+---
+
+## 解决的核心痛点
+
+<img src="docs/assets/workflow-comparison.svg" alt="Before vs After：DoubleSlash 解决的核心痛点" width="100%" />
+
+| 痛点 | 传统操作 | 使用 DoubleSlash 后 |
+| :--- | :--- | :--- |
+| **能力分散难找** | Plugins、Skills、Rules、Agents 与 MCP 分散在内置目录、全局目录与工作区多个位置，英文名称和作用难以记忆 | 自动聚合只读索引，严格对齐 Antigravity 客户端 `Installed` 分类，内置与官方条目置顶，按需实时补译中文 |
+| **单选与格式割裂** | 一次只能手敲一个 `/skill`，MCP 服务需手动拼凑路由说明，无法复现官方胶囊状态 | 跨分类勾选多项后一次性写入，默认通过粘贴解析器生成原生 `Skill / Plugin / MCP / Rule / Agent` 胶囊 |
+| **缺乏上下文推荐** | 只按字母或前缀过滤，无法依据当前草稿判断本回合该启用哪些工具 | 自动剥离 `//<query>` 读取现有草稿，本地增强引擎秒级排序，可选 AI 模式输出推荐依据与简短理由 |
+| **客户端侵入风险** | 直接修改 `app.asar` 会破坏 macOS 代码签名，每次版本更新后都需要重新修补 | 走外部 `--remote-debugging-port` + Shadow DOM 运行时注入，客户端安装包与代码签名保持原样，支持在线卸载 |
+
+---
+
+## 核心创新与特性
+
+### 1. 官方原生胶囊直插
+不依赖纯文本硬拼，而是复用 Antigravity 主输入框（Lexical）内置的粘贴解析器，通过 `ClipboardEvent('paste')` 直接生成原生 `contextScopeItemMention` 胶囊，自动保留官方图标、悬浮提示与跳转链接：
+- **Skill** → 官方 `slashCommand` 胶囊（链接至对应 `SKILL.md`）
+- **Plugin** → 官方 `plugin` 胶囊（整包引用该插件及其包含的 Skills / MCP / Rules）
+- **插件托管 MCP** → 官方 `plugin` 胶囊（若同一插件含多个 MCP 服务，自动附带 `MCP: <server>` 子服务胶囊消歧）
+- **独立 MCP / Rule / Agent** → 对齐内置 `MCP App:` 的 `textBlock` 胶囊，显式携带路由说明；也可传 `--plain-text` 或自定义 `--mcp-template` 回退纯文本
+
+### 2. 双档智能推荐（默认零联网 · 可选 AI）
+面板顶部支持 `本地 / AI` 实时切换：
+- **本地增强模式（默认 · 零 Token · 零外发）**：基于中英双语分词 + BM25 + 16 组通用领域意图同义词扩展（如输入“页面样式”也能召回 UI/CSS 相关英文技能）+ 网址线索 + 使用频率加权 + 插件多样性去重 + 规则降噪，并标注匹配依据。
+- **AI 智能推荐模式（可选 · 主动开启）**：输入 `//` 后先 0ms 展示本地结果，再异步请求你配置的 **Ollama（本机免费）/ OpenAI 兼容 / Google Gemini / Anthropic** 接口，结合脱敏后的当前草稿、工作区信号与已附着胶囊做语义重排并给出推荐理由。
+  - **动态模型拉取**：设置界面在 `API Key` 右侧提供「自动拉取官方模型」按钮，直接调用对应提供商官方 `/models` 接口获取当前密钥可用模型，避免硬编码清单过时。
+  - **思考强度可控**：支持 `auto / minimal / low / medium / high / xhigh` 六档思考强度（Gemini 对 `2.5-*` 自动映射 `thinkingBudget: 0`、新系列使用 `thinkingLevel`，避免推理 token 占满超时窗口），响应异常或超时自动静默回退本地结果。
+  - **内存缓存与竞态保护**：草稿仅存进程内存 LRU，不写入磁盘；草稿变更时立即中断过期请求。
+
+### 3. 对齐客户端分类与克制视觉
+- 五个标签完全镜像 Antigravity `Plugins → Installed` 页面：`推荐` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`。
+- 自动扫描 `~/.gemini/antigravity/builtin/`（内置插件与内置技能，标记为 `官方内置`）、官方插件（`antigravity-plugins-official`）、全局与工作区扩展，并在各自分类中优先展示官方条目。
+- 采用无 `backdrop-filter` 模糊的实面高对比度 **Apple 瓷白浅色 / 石墨深色** 面板，等高 `52px` 紧凑行（双行截断 + 悬浮展开全文卡片）、滑块分段控件动效与固定高度底部已选托盘（勾选零位移）。
+- **实时按需中文翻译**：`start` 常驻模式下对当前可见的未缓存英文说明通过 `POST` 请求异步补译并写入本地缓存（`0600` 权限），支持 `中 / EN` 实时切换；官方本地 SVG/PNG 图标经过目录越界与脚本消毒后按 `logoMap` 去重下发。
+
+### 4. 零侵入 CDP 架构与原生 macOS 菜单栏应用
+- 零第三方 Node.js 依赖，克隆即用，无需 `npm install`。
+- 严格限定在主聊天输入框内响应（排除搜索框、设置弹窗、Monaco/终端编辑器），检查 `event.isComposing` 避免中文输入法误触，排除 `https://`、`http://`、`file://`、文件路径和 `///`。
+- 内置 `apps/macos/` 原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，`.app` 约 `2.4 MB` / `.dmg` 约 `1.0 MB`），提供 `LSMultipleInstancesProhibited` + POSIX `flock` 单实例锁、`--exit-on-stdin-eof` 子进程联动回收、开机自启（`SMAppService`）及 **macOS 钥匙串（Keychain）** 密钥存储。
+
+---
+
+## 零侵入架构与安全边界
+
+<img src="docs/assets/architecture.svg" alt="DoubleSlash 零侵入架构与安全边界" width="100%" />
+
+---
+
+## 下载与快速开始
+
+### 直接下载 macOS 安装包（推荐）
+
+前往 [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) 下载最新版本安装包（无需从源码编译）：
+
+- **安装包**：`DoubleSlash-0.9.4-arm64.dmg`（`arm64` · macOS 13+，约 `1.0 MB`）
+- **校验文件**：`DoubleSlash-0.9.4-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.4-arm64.dmg.sha256`）
+- **运行依赖**：本机仍需安装 **Node.js `>= 18`**（应用自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
+
+> 当前 Release 安装包采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。拖入「应用程序」后若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -cr /Applications/DoubleSlash.app`。
+
+### 环境要求
+- **Node.js `>= 18.0.0`**（纯原生 ESM，**零第三方依赖**，无需执行 `npm install`）。
+- **Google Antigravity 桌面端**（macOS 完整支持；核心 Node 引擎跨平台，并附带 Windows PowerShell 与 Linux 启动脚本）。
+
+### 方式一：从源码构建 macOS 菜单栏应用
+
+仓库 `apps/macos/` 提供原生 SwiftUI 菜单栏应用（内置 `src/` 引擎）：
 
 ```bash
-# 构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
+git clone https://github.com/Sennlyn/antigravity-doubleslash.git
+cd antigravity-doubleslash
+
+# 仅构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
 ./apps/macos/build.sh
 
-# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-<version>-arm64.dmg）
+# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.4-arm64.dmg）
 ./apps/macos/build.sh --dmg
 
 # 构建并安装到 /Applications/DoubleSlash.app
 ./apps/macos/build.sh --install
 ```
 
-- 应用内置了零依赖的 `src/` 引擎副本，但仍依赖本机已安装 **Node.js `>= 18`**（自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
-- 检测到 Antigravity 以普通模式运行时，菜单栏面板会提示并等待你点击**「重启 Antigravity 并启用」**，不会未经确认强行关闭对话窗口；退出 `DoubleSlash` 时自动卸载页面注入并保留 Antigravity 继续运行。
-- 当前采用本地 **Ad-hoc 签名**（未走付费 Apple Developer ID 公证）。他人下载 `.dmg` 拖入「应用程序」后，若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：
+- 若 Antigravity 当前以普通模式运行，菜单栏面板会提示并等待你点击 **「重启 Antigravity 并启用」**，不会未经确认关闭窗口；退出 `DoubleSlash` 时自动卸载页面注入并保留 Antigravity 继续运行。
+- 当前应用采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。他人安装后若 macOS 拦截提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：
   ```bash
   xattr -cr /Applications/DoubleSlash.app
   ```
-- **客观边界**：应用依然通过 `--remote-debugging-port`（仅绑定 `127.0.0.1`）挂载，不修改 `/Applications/Antigravity.app` 或 `~/.gemini/config/config.json`。
 
-## CLI 快速开始
+### 方式二：跨平台 CLI
 
-### 0. 获取仓库（零依赖，无需 `npm install`）
-
-```bash
-git clone https://github.com/Sennlyn/antigravity-doubleslash.git
-cd antigravity-doubleslash
-```
-
-### 1. 以本地 CDP 模式启动 Antigravity
-
-> 如果 Antigravity 当前已在运行，请先按 `Cmd + Q`（Windows/Linux 完全退出进程）关闭现有实例，否则 Electron 单实例锁会忽略新启动参数。
+> 若 Antigravity 已在运行，请先按 `Cmd + Q`（Windows / Linux 完全退出进程），否则 Electron 单实例锁会忽略新的启动参数。
 
 **macOS：**
-
 ```bash
 chmod +x ./scripts/launch-agy-cdp.sh
-# 方式 A：若已手动退出 Antigravity，直接启动并同时运行推荐器守护进程
+# 方式 A：先退出已有客户端后启动并挂载守护进程
 ./scripts/launch-agy-cdp.sh --with-daemon
 
-# 方式 B：分步执行（支持 --restart 自动请求优雅退出已有实例并重开）
+# 方式 B：优雅重启客户端后再运行守护进程
 ./scripts/launch-agy-cdp.sh --restart
 node ./src/cli.mjs start
 ```
 
 **Windows (PowerShell)：**
-
 ```powershell
 .\scripts\launch-agy-cdp.ps1 -WithDaemon
 ```
 
 **Linux：**
-
 ```bash
 chmod +x ./scripts/launch-agy-cdp.linux.sh
 ./scripts/launch-agy-cdp.linux.sh
 node ./src/cli.mjs start
 ```
 
-### 2. 环境自检（`doctor`）
-
-随时运行以下命令核对 Node 版本、端口连通性、主窗口识别、输入框 DOM 探测及本地 Skill / MCP 索引数量：
-
+**自检状态：**
 ```bash
 node ./src/cli.mjs doctor
 ```
 
-- **两档智能推荐模式（面板内 `本地 / AI` 实时切换）**：
-  - **本地增强模式（默认 · 零联网 · 零 Token）**：中英双语 BM25 + 通用领域意图同义词扩展（例如输入“页面样式太丑”也能匹配前端 UI/CSS 类英语技能）+ 网页链接线索 + 插件多样性去重 + 规则降噪，并标注匹配依据。
-  - **AI 智能推荐模式（可选 · 主动开启）**：输入 `//` 时先 0ms 秒出本地增强结果，再异步调用你配置的 **Ollama（本机免费）/ OpenAI 兼容（DeepSeek、SiliconFlow、OpenRouter 等）/ Gemini / Anthropic** 接口，结合当前草稿、工作区信号与已附着胶囊生成更贴合本回合的推荐及简短理由；超时或异常自动回退本地，聊天草稿仅存内存 LRU 不落盘。远程接口强制 HTTPS，API Key 仅存 **macOS 钥匙串**（CLI 下通过环境变量 `AGY_AI_API_KEY` 传入），绝不外发 `config.json`、MCP 凭据或私有规则正文。
+---
 
-## 交互与插入规则
+## AI 推荐配置建议
 
-在 Antigravity **聊天主输入框**中（搜索框、设置弹窗、代码编辑器等其他输入控件不会触发）：
+| 使用场景 | 推荐方案 | 说明 |
+| :--- | :--- | :--- |
+| **零外发、纯离线** | 保持默认 **本地增强模式**（`--no-translate`） | 零 Token 消耗、零网络请求，中英双语意图词已覆盖常见开发场景 |
+| **免费本机语义推荐** | **Ollama**（`http://127.0.0.1:11434/v1`） | 数据不出本机，推荐选用响应较快的轻量中文/多语言指令模型（如 `qwen2.5:7b`） |
+| **低延迟云端推荐** | **Gemini / OpenAI 兼容 / Anthropic** | 点击「自动拉取官方模型」选用轻量 Flash / Mini / Haiku 级模型，并将「思考强度」设为 `minimal` 或 `auto`，避免推理 token 拖慢弹出响应 |
 
-- **触发**：在**行首**或**空白字符后**输入 `//` 即弹出面板；输入 `https://`、`http://`、`file://`、文件路径中的 `//` 或处于中文输入法拼音候选组合态时均不会误触。
-- **实时过滤与推荐**：
-  - 仅输入 `//` 时，自动提取输入框内除 `//` 外的已有草稿文本进行中英双语 BM25 相关性推荐；
-  - 在 `Skill` / `插件` / `MCP` 各自标签页无关键词筛选时，自动将 Antigravity **官方内置**（`~/.gemini/antigravity/builtin/`）与**官方插件**（`antigravity-plugins-official`）及其所属 Skill/MCP 置顶展示；
-  - `//` 后继续输入关键词（如 `//ui`、`//调试`、`//swarm`）实时过滤并高亮匹配项。
-- **键盘操作**：
-  - `↑` / `↓`：移动当前高亮项
-  - `Space`：勾选 / 取消勾选当前项（支持跨分类多选）
-  - `Tab` / `Shift + Tab`：对齐 Antigravity 客户端 Installed 页面分类，在 `推荐`、`Plugins`、`Skills & Rules`、`Agents`、`MCP` 五个标签间切换（`推荐` 覆盖含插件内置 Skill 在内的全部可插入项；`Skills & Rules` 展示独立/内置 Skill 与全局/工作区规则；`MCP` 严格对应 `mcp_config.json` 中已配置的 MCP 服务）
-  - `Enter`：若已用 `Space` 勾选多项则一次性插入全部已选项；若未勾选则直接插入当前高亮项
-  - `Esc` 或再敲一个 `/`（即 `///`）：立即关闭弹窗并保留普通文本
-- **鼠标操作**：
-  - 单击左侧复选框区域或条目任意位置：勾选 / 取消勾选（保持弹窗打开，可连续多选）
-  - 点击底部 `插入已选 (N) ↵` 按钮（或按 `Enter`）：一次性插入全部已选项
-  - 双击任意条目：直接插入该项并关闭弹窗
-- **插入位置与编辑器同步（默认官方胶囊格式）**：
-  - 默认通过 Antigravity 内置粘贴解析器直接生成原生 `contextScopeItemMention` 胶囊，自动附带官方图标、悬浮提示与跳转链接：
-    - **Skill**（全局/工作区/插件技能）：插入官方 `skill-scope-item-pill`（链接至对应 `SKILL.md`）。
-    - **插件**（整套扩展包）：插入官方 `plugin` 胶囊（整包引用该插件及其 Skills/MCP/Rules，带官方图标）。
-    - **插件托管的 MCP**：插入官方 `plugin` 胶囊（使用插件自身 Logo）；同一插件含多个不同 MCP 服务时额外附带子服务 `textBlock` 胶囊消歧。
-    - **独立 MCP 服务**：官方没有独立的 `mcpServer` 胶囊类型，采用与客户端内置 `MCP App:` 一致的 `textBlock` 胶囊（展示为 `MCP: <server>`，内部携带 `优先使用 MCP 服务 <server>` 提示文本）。
-  - 自动清除触发位置的 `//<query>`，多选胶囊前置排列并自动去重；若需退回纯文本 `/skill-a` 与 `[优先使用 MCP: ...]`，传 `--plain-text` 或自定义 `--mcp-template` 即可。
+> CLI 下使用 AI 模式时，API Key 仅通过环境变量 `AGY_AI_API_KEY` 传入；macOS 菜单栏应用会将 API Key 存入系统钥匙串（Keychain），不写入任何配置文件或命令行参数。
 
-## CLI 命令与参数
+---
+
+## 键盘与鼠标操作
+
+| 操作 | 作用 |
+| :--- | :--- |
+| 在行首或空白字符后输入 `//` | 打开悬浮面板（`https://`、路径、`///` 及中文输入法组合态不触发） |
+| `//` 后继续输入文字 | 实时过滤名称、中文译文与英文说明 |
+| `↑` / `↓` | 移动当前高亮行 |
+| `Space` | 勾选 / 取消勾选当前项（支持跨分类多选） |
+| `Tab` / `Shift + Tab` | 在 `推荐` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` 间切换 |
+| `Enter` | 插入全部已选项；若尚未勾选，直接插入当前高亮项 |
+| `Esc` 或再输入一个 `/`（`///`） | 立即关闭弹窗并保留普通文本 |
+| 单击复选框或条目任意位置 | 勾选 / 取消勾选并保持弹窗打开 |
+| 双击条目 / 点击「插入已选 (N) ↵」 | 执行插入并关闭弹窗 |
+| 鼠标悬停被折叠的说明文字 | 弹出悬浮卡片查看完整说明及匹配/AI 理由 |
+
+---
+
+## CLI 命令与环境变量
 
 ```text
 node ./src/cli.mjs [command] [options]
 
 命令:
-  start      常驻守护模式：自动连接多窗口并监听本地 Skill/MCP 变更热更新 (默认)
-  attach     单次挂载模式：向当前已打开的主窗口注入/更新后立即退出
-  doctor     运行完整自检报告
-  detach     在线一键卸载：移除所有主窗口内的 Shadow DOM 宿主节点与事件监听
-  index      只读打印当前扫描到的 Skills 与脱敏后的 MCP 服务列表
-  translate  预热/刷新 Skill 与 MCP 说明的谷歌中文翻译缓存
-
-常用参数 / 环境变量:
-  -p, --port <port>          本地 CDP 端口 (默认 9223，环境变量 AGY_CDP_PORT)
-      --mcp-template <tpl>   自定义 MCP 路由提示模板，使用 <list> 占位
-                             (默认 "[优先使用 MCP: <list>]"，环境变量 AGY_MCP_TEMPLATE)
-  -w, --workspace <path>     可选：附加扫描指定工作区下的 .agents/skills 与工程特征
-      --include-auto-skills  包含标记了 disable-slash-command: true 的技能
-      --plain-text           插入纯文本 /skill 与 MCP 提示（关闭默认官方胶囊格式）
-      --no-translate         禁用谷歌翻译联网请求（严格保持 100% 本地离线）
-      --json                 输出结构化 JSON（适用于 doctor / index / detach）
+  start         常驻守护模式：自动连接主窗口并监听能力变更热更新（默认）
+  attach        单次挂载模式：向当前主窗口注入/更新后退出（仅使用已有翻译缓存）
+  doctor        运行完整环境与安全边界自检报告
+  detach        在线一键卸载：移除所有主窗口内的 Shadow DOM 与事件监听
+  index         只读打印当前扫描到的本地能力与脱敏 MCP 摘要
+  translate     预热/刷新中文翻译缓存
+  prune-cache   清理 translations-zh.json 中已失效的旧条目
+  ai-test       使用合成草稿测试 AI 接口连通性（不读取聊天记录）
+  list-models   从所选 AI 提供商实时拉取当前 API Key 可用的模型列表
+  ollama-probe  检测本机 Ollama 状态并列出已安装模型
 ```
 
-本地使用频率统计、翻译缓存与可选说明覆盖默认保存在操作系统用户标准数据目录（优先 `$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 默认回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`，包含 `usage.json`、`translations-zh.json` 与可选 `descriptions.json`），不写入项目目录或客户端安装目录。注：实时按需翻译依赖 `start` 常驻守护模式保持 CDP 绑定存活；单次 `attach` 模式仅加载已有本地缓存。
+| 参数 / 环境变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `-p, --port` / `AGY_CDP_PORT` | `9223` | 本地回环 CDP 端口（禁止 `0.0.0.0` 或远程地址） |
+| `--mcp-template` / `AGY_MCP_TEMPLATE` | `[优先使用 MCP: <list>]` | 纯文本回退时的 MCP 路由提示模板 |
+| `-w, --workspace` / `AGY_PICKER_WORKSPACE` | 空 | 附加扫描指定工作区下的 `.agents/` 与工程特征 |
+| `--plain-text` / `AGY_PLAIN_TEXT` | 关闭 | 关闭官方原生胶囊，改用纯文本插入 |
+| `--default-lang` / `AGY_DEFAULT_LANG` | `zh` | 面板默认说明语言（`zh` / `en`） |
+| `--no-translate` / `AGY_NO_TRANSLATE` | 启用翻译 | 禁用谷歌翻译联网请求，严格保持纯离线 |
+| `--recommend-mode` / `AGY_RECOMMEND_MODE` | `local` | 默认推荐模式（`local` / `ai`） |
+| `--ai-provider` / `AGY_AI_PROVIDER` | `ollama` | `ollama` / `openai-compatible` / `gemini` / `anthropic` |
+| `--ai-base-url` / `AGY_AI_BASE_URL` | 提供商默认 | 自定义接口地址（远程强制 `https://`） |
+| `--ai-model` / `AGY_AI_MODEL` | 提供商默认 | 模型名称 |
+| `--ai-timeout` / `AGY_AI_TIMEOUT_MS` | `6000` | 超时毫秒数（`1500`–`20000`） |
+| `--ai-max-items` / `AGY_AI_MAX_ITEMS` | `6` | AI 返回推荐数量上限（`3`–`12`） |
+| `--ai-thinking-level` / `AGY_AI_THINKING_LEVEL` | `auto` | `auto` / `minimal` / `low` / `medium` / `high` / `xhigh` |
+| `--ai-custom-hint` / `AGY_AI_CUSTOM_HINT` | 空 | 可选推荐偏好提示 |
+| `--include-auto-skills` | 关闭 | 包含标记了 `disable-slash-command: true` 的技能 |
+| `--json` | 关闭 | 结构化 JSON 输出（`doctor` / `index` / `detach` / `prune-cache` / `ai-test`） |
+
+数据目录默认位于操作系统用户标准目录（`$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`），包含 `usage.json`、`translations-zh.json`（权限 `0600`）与可选自定义说明覆盖文件 `descriptions.json`（键为 `skill:<name>`、`plugin:<name>` 或 `mcp:<server>`）。不会向项目目录或 Antigravity 安装目录写入任何数据。
+
+---
+
+## 安全边界与信任说明
+
+1. **分发形态**：Antigravity 原生插件与 `hooks.json` 不提供输入框按键拦截和悬浮弹窗接口，因此本工具是**独立本地伴随工具**，不是 Marketplace 原生插件。
+2. **`--remote-debugging-port` 风险披露**：启用 CDP 端口期间（默认 `127.0.0.1:9223`，拒绝绑定 `0.0.0.0`），本机当前用户权限下的其他本地进程理论上也可连接该回环端口访问渲染器调试接口。不用时退出并按常规方式重开 Antigravity 即可关闭调试端口。
+3. **只读扫描与凭据隔离**：
+   - 不修改 `/Applications/Antigravity.app`、`app.asar` 或客户端代码签名。
+   - 严禁读取或修改 `~/.gemini/config/config.json`。
+   - 解析 `mcp_config.json` 时自动剥离 `env`、`headers`、`token`、`key`、`args` 字段。
+   - 外部翻译仅发送脱敏后的简短英文说明（跳过 `rule` 类型），可通过 `--no-translate` 关闭。
+   - 开启 AI 模式后仅发送经 `redactInlineSecrets` 脱敏的当前草稿与精简候选摘要，绝不发送 `GEMINI.md` 规则正文、凭据或 `config.json`。
+
+---
 
 ## 卸载与恢复默认状态
 
-1. **在线即时卸载页面注入**（无需重启客户端）：
-   - 在运行 `start` 的终端按 `Ctrl + C`（退出时会自动调用页面 `destroy()` 清理）；或单独执行：
+1. **在线即时卸载注入**（无需重启 Antigravity）：
+   - 在运行 `start` 的终端按 `Ctrl + C`（或直接退出菜单栏应用 `DoubleSlash`），或手动执行：
      ```bash
      node ./src/cli.mjs detach
      ```
-   - 卸载后 `#agy-slash-multi-picker-host` Shadow DOM 宿主节点与全部事件监听器即刻移除，页面无任何残留。
-2. **关闭本地 CDP 调试端口**：
-   - 完全退出 Antigravity 后，按日常方式从应用程序图标启动，即恢复无调试端口的默认运行状态。
-3. **彻底移除本工具**：
-   - 删除本仓库文件夹；如需清除使用频率缓存，一并删除 `~/.local/share/agy-slash-multi-picker`（或对应平台的 `agy-slash-multi-picker` 数据目录）即可。
+2. **关闭本地 CDP 端口**：完全退出 Antigravity 后，从应用程序图标正常启动即可恢复默认状态。
+3. **清理文件与缓存**：删除 `/Applications/DoubleSlash.app` 或本仓库目录；如需清除本地统计与翻译缓存，一并删除 `~/.local/share/agy-slash-multi-picker/`（或对应平台的数据目录）。
 
-## 运行测试
+---
+
+## 开发与测试
 
 ```bash
 npm test
-# 或直接执行：
+# 或：
 node --test ./tests/*.test.mjs
 ```
+
+测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`37 / 37` 通过）。
+
+---
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源发布，版本变更详见 [CHANGELOG.md](CHANGELOG.md)。

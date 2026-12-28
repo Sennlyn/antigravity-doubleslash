@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="DoubleSlash — Inline // Multi-Select Recommender for Google Antigravity Desktop">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141416"/>
+      <stop offset="55%" stop-color="#1C1C20"/>
+      <stop offset="100%" stop-color="#131620"/>
+    </linearGradient>
+    <linearGradient id="iconBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#0056D2"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="16%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="88%" cy="22%" r="36%">
+      <stop offset="0%" stop-color="#7C5CFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#7C5CFF" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.03" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="320" rx="22" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1200" height="320" rx="22" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1200" height="320" rx="22" fill="url(#glowBlue)"/>
+  <rect x="0" y="0" width="1200" height="320" rx="22" fill="url(#glowViolet)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="21.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+
+  <!-- Subtle top specular rim -->
+  <line x1="24" y1="1.5" x2="1176" y2="1.5" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1"/>
+
+  <!-- Left squircle app icon -->
+  <g transform="translate(68, 92)">
+    <rect x="0" y="0" width="128" height="128" rx="30" fill="url(#iconBg)"/>
+    <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="29.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.5"/>
+    <!-- DoubleSlash glyph -->
+    <path d="M 49 34 L 31 94" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round"/>
+    <path d="M 85 34 L 67 94" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="98" cy="36" r="6" fill="#A5D8FF" fill-opacity="0.9"/>
+  </g>
+
+  <!-- Title & tagline -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Segoe UI', system-ui, sans-serif">
+    <text x="234" y="138" fill="#F5F5F7" font-size="60" font-weight="700" letter-spacing="-1.6">DoubleSlash</text>
+    <text x="236" y="182" fill="#D1D1D6" font-size="22" font-weight="500" letter-spacing="-0.2">
+      Type // in Google Antigravity Desktop — recommend, multi-select, insert native pills.
+    </text>
+    <text x="236" y="213" fill="#98989D" font-size="17" font-weight="400">
+      在 Antigravity 输入 // 就地弹出悬浮面板：草稿智能推荐 · 跨类多选 · 原生胶囊插入 · 零侵入本地 CDP
+    </text>
+  </g>
+
+  <!-- Minimal technical badges row (right-aligned under tagline area / bottom) -->
+  <g transform="translate(236, 240)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', system-ui, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="76" height="28" rx="14" fill="#0A84FF" fill-opacity="0.18" stroke="#64B5FF" stroke-opacity="0.45"/>
+    <text x="38" y="18.5" text-anchor="middle" fill="#7CC4FF">v0.9.4</text>
+
+    <rect x="88" y="0" width="136" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.16"/>
+    <text x="156" y="18.5" text-anchor="middle" fill="#E5E5EA">Zero Dependencies</text>
+
+    <rect x="236" y="0" width="132" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.16"/>
+    <text x="302" y="18.5" text-anchor="middle" fill="#E5E5EA">Node.js &gt;= 18</text>
+
+    <rect x="380" y="0" width="150" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.16"/>
+    <text x="455" y="18.5" text-anchor="middle" fill="#E5E5EA">Native macOS App</text>
+
+    <rect x="542" y="0" width="176" height="28" rx="14" fill="#A78BFA" fill-opacity="0.16" stroke="#C4B5FD" stroke-opacity="0.38"/>
+    <text x="630" y="18.5" text-anchor="middle" fill="#D4C5FF">Local BM25 + Opt-in AI</text>
+  </g>
+</svg>
