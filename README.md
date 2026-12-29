@@ -100,9 +100,18 @@
 
 ## 下载与快速开始
 
-### 直接下载 macOS 安装包（推荐）
+### 各平台交付形式（先选对你的平台）
 
-前往 [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) 下载最新版本安装包（无需从源码编译）：
+| 平台 | 交付形式 | 下载哪个文件 | 启动方式 | 状态说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS**（Apple Silicon `arm64` · 13+） | **原生菜单栏应用 `.dmg` 安装包** | `DoubleSlash-0.9.5-arm64.dmg` + `.sha256` | 拖入「应用程序」打开即可（需本机 Node.js `>= 18`） | 完整支持并已实机验证 |
+| **macOS**（Intel `x86_64`） | **无预编译 `.dmg`，使用 CLI 脚本** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | 依赖本机 Node.js `>= 18` |
+| **Windows**（`x64` / `arm64`） | **暂无 `.exe` / `.msi` 安装包，使用源码 + PowerShell 脚本** | `Source code (zip)` / `git clone` | 解压后运行 `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Windows 实机回归 |
+| **Linux**（`x64` / `arm64`） | **暂无 `.AppImage` / `.deb` 安装包，使用源码 + Shell 脚本** | `Source code (tar.gz)` / `git clone` | 解压后运行 `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Linux 实机回归 |
+
+> 全部文件均在 [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) 下载；**Node.js 零第三方依赖**，无论哪个平台都无需执行 `npm install`。
+
+### macOS 安装包（Apple Silicon）
 
 - **安装包**：`DoubleSlash-0.9.5-arm64.dmg`（`arm64` · macOS 13+，约 `1.0 MB`）
 - **校验文件**：`DoubleSlash-0.9.5-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`）
@@ -110,9 +119,9 @@
 
 > 当前 Release 安装包采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。拖入「应用程序」后若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -cr /Applications/DoubleSlash.app`。
 
-### 环境要求
+### 通用环境要求
 - **Node.js `>= 18.0.0`**（纯原生 ESM，**零第三方依赖**，无需执行 `npm install`）。
-- **Google Antigravity 桌面端**（macOS 完整支持；核心 Node 引擎跨平台，并附带 Windows PowerShell 与 Linux 启动脚本）。
+- **Google Antigravity 桌面端**（macOS `arm64` 完整支持桌面应用与 CLI；Windows 与 Linux 目前仅提供源码 + 启动脚本形态）。
 
 ### 方式一：从源码构建 macOS 菜单栏应用
 

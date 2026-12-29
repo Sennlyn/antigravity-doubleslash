@@ -100,9 +100,18 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 ## Download and Quick Start
 
-### Prebuilt macOS App (Recommended)
+### Downloads by Platform
 
-Download the latest release directly from [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest) without compiling from source:
+| Platform | Package Format | File to Download | How to Run | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** (Apple Silicon `arm64` · 13+) | **Native menu bar app (`.dmg` installer)** | `DoubleSlash-0.9.5-arm64.dmg` + `.sha256` | Drag to Applications and launch (requires Node.js `>= 18`) | Fully supported & verified |
+| **macOS** (Intel `x86_64`) | **No prebuilt `.dmg`; CLI script** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | Requires Node.js `>= 18` |
+| **Windows** (`x64` / `arm64`) | **No `.exe` / `.msi` installer yet; source + PowerShell script** | `Source code (zip)` / `git clone` | Extract and run `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | Zero deps (no `npm install`); starter script, not yet tested on Windows |
+| **Linux** (`x64` / `arm64`) | **No `.AppImage` / `.deb` installer yet; source + Shell script** | `Source code (tar.gz)` / `git clone` | Extract and run `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | Zero deps (no `npm install`); starter script, not yet tested on Linux |
+
+> All files are published on [GitHub Releases](https://github.com/Sennlyn/antigravity-doubleslash/releases/latest). The Node engine has **zero third-party dependencies** — no `npm install` needed on any OS.
+
+### macOS Installer (Apple Silicon)
 
 - **Installer**: `DoubleSlash-0.9.5-arm64.dmg` (`arm64` · macOS 13+, ~`1.0 MB`)
 - **Checksum**: `DoubleSlash-0.9.5-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`)
@@ -112,7 +121,7 @@ Download the latest release directly from [GitHub Releases](https://github.com/S
 
 ### Requirements
 - **Node.js `>= 18.0.0`** (pure native ESM, **zero third-party dependencies** — no `npm install`).
-- **Google Antigravity Desktop** (full macOS support; core Node runtime is cross-platform with Windows PowerShell and Linux launcher scripts included).
+- **Google Antigravity Desktop** (full native app + CLI on macOS `arm64`; Windows and Linux currently ship as source + launcher scripts only).
 
 ### Option 1: Build the macOS Menu Bar App from Source
 
