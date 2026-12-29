@@ -2,6 +2,14 @@
 
 All notable changes to **DoubleSlash (`antigravity-doubleslash`)** are documented in this file.
 
+## [0.9.6] - 2026-12-29
+
+- **Questioning / Interview Intent Recall**: Added a dedicated `追问澄清` intent concept (`问我 / 追问 / 拷问 / 拿不准 / interview / questionnaire / clarify / stress-test`) separated from generic reasoning, plus `CJK_STOP_CHARS` single-character Chinese pronoun filtering (`我 / 你 / 的 / 了 / 个 / 帮`) so interactive interview skills surface at the top instead of unrelated generic tools.
+- **Balanced AI Candidate Pool (`48` → `72`) & Prompt Upgrade**: Reserved top cross-type matches (`28`) and fair per-kind quotas (`skill ≤ 20`, `plugin ≤ 14`, `mcp ≤ 14`, `agent ≤ 6`) so large Plugin/MCP counts never starve Skills; upgraded `SYSTEM_PROMPT` with spoken-intent routing, sibling variant retention, calibrated score thresholds, concrete `reason` rules, and `matchedLocalIntents` soft hints.
+- **Empty-Draft Frequent Recommendations**: Typing `//` with no draft now picks `2–5` frequent items **per category independently** (capped at `5` used items, padded to `min(2, available)` when usage history is sparse).
+- **AI Picks + Frequent Extras**: When a draft is typed in AI mode, `推荐` now shows AI picks grouped by type followed by a dedicated `常用推荐` section containing up to `4` deduplicated frequently used items.
+- **Tab Order**: Moved `Agents` to the end (`推荐 / Plugins / Skills & Rules / MCP / Agents`).
+
 ## [0.9.5] - 2026-12-29
 
 - **Apple Native Monochrome UI**: Removed rainbow category color washes (blue/orange/purple row tints, icon halos, and chips). Standardized light porcelain and dark graphite surfaces to neutral monochrome hierarchy with system blue reserved strictly for checked checkboxes and the primary insert button.

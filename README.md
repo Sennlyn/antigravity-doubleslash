@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.5-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.6-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -72,15 +72,18 @@
 
 ### 2. 双档智能推荐（默认零联网 · 可选 AI）
 面板顶部支持 `本地 / AI` 实时切换：
-- **本地增强模式（默认 · 零 Token · 零外发）**：基于中英双语分词 + BM25 + 16 组通用领域意图同义词扩展（如输入“页面样式”也能召回 UI/CSS 相关英文技能）+ 网址线索 + 使用频率加权 + 插件多样性去重 + 规则降噪，并标注匹配依据。
-- **AI 智能推荐模式（可选 · 主动开启）**：输入 `//` 后先 0ms 展示本地结果，再异步请求你配置的 **Ollama（本机免费）/ OpenAI 兼容 / Google Gemini / Anthropic** 接口，结合脱敏后的当前草稿、工作区信号与已附着胶囊做语义重排并给出推荐理由。
+- **本地增强模式（默认 · 零 Token · 零外发）**：基于中英双语分词（含中文高频虚词单字过滤）+ BM25 + 17 组通用领域意图同义词扩展（含独立的 `追问澄清` 组，输入“问我”或“理清需求”即可召回访谈/提问类技能）+ 网址线索 + 使用频率加权 + 插件多样性去重 + 规则降噪，并标注匹配依据。
+- **AI 智能推荐模式（可选 · 主动开启）**：输入 `//` 后先 0ms 展示本地结果，再异步请求你配置的 **Ollama（本机免费）/ OpenAI 兼容 / Google Gemini / Anthropic** 接口，结合脱敏后的当前草稿、工作区信号、本地意图软提示与已附着胶囊做语义重排并给出推荐理由。候选池采用 `72` 项公平配额（先取全类型本地前 `28` 项，再按类别配额），避免插件和 MCP 数量较多时挤掉高相关 Skill。
   - **动态模型拉取**：设置界面在 `API Key` 右侧提供「自动拉取官方模型」按钮，直接调用对应提供商官方 `/models` 接口获取当前密钥可用模型，避免硬编码清单过时。
   - **思考强度可控**：支持 `auto / minimal / low / medium / high / xhigh` 六档思考强度（Gemini 对 `2.5-*` 自动映射 `thinkingBudget: 0`、新系列使用 `thinkingLevel`，避免推理 token 占满超时窗口），响应异常或超时自动静默回退本地结果。
   - **内存缓存与竞态保护**：草稿仅存进程内存 LRU，不写入磁盘；草稿变更时立即中断过期请求。
 
 ### 3. Apple 原生单色界面、分组精选与精准出处标注
-- 五个标签对齐 Antigravity `Plugins → Installed` 页面：`推荐` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`。
-- **`推荐` 标签页告别长列表堆砌**：按 `Plugins / Skills / MCP Servers / Agents / Rules` 分组展示——AI 模式下只显示 AI 精选（通常 `1–6` 条，推荐理由前置显示），本地模式下默认精简至 `<= 9` 条（每类 `<= 3` 条），底部提供按需展开入口。
+- 五个标签对齐 Antigravity `Plugins → Installed` 页面：`推荐` | `Plugins` | `Skills & Rules` | `MCP` | `Agents`（`Agents` 置于最后）。
+- **`推荐` 标签页三种状态**：
+  - **直接输入 `//`（空草稿）**：按 `Plugins / Skills / MCP Servers / Agents / Rules` 独立挑选 **`2–5` 个常用项**（已用不足 `2` 项时以内置或默认顺序补齐至 `min(2, 该类总数)`），分组标题标注 `· 常用`。
+  - **输入草稿 · AI 模式**：上半区按类型分组展示 AI 精选（理由前置显示），下方以单色分割线隔开并附加独立的 **`常用推荐`** 分组（最多 `4` 条去重高频已用项），底部保留按需展开入口。
+  - **输入草稿 · 本地模式**：按类型分组并精简至 `<= 9` 条（每类 `<= 3` 条），底部保留按需展开入口。
 - **严格区分「官方内置」与「其他」并标注出处**：仅 Antigravity 自带内置目录（`~/.gemini/antigravity/builtin/`）标记为 `官方内置` 并排在前面；从市场/官网下载的插件一律归为 `其他`（`officialTier: 0`）。来源列改为**左对齐**，自动提取 `plugin.json`、`SKILL.md`、`.git/config` 或本地 `origins.json` 中的 GitHub 仓库出处（如 `owner/repo`），悬停卡片展示完整地址。
 - **原生 Apple 单色视觉**：无 `backdrop-filter` 模糊的实面浅色瓷白 / 深色石墨面板，去除彩色底纹和杂色标签，仅保留系统蓝用于已勾选复选框和底部主确认按钮；等高 `52px` 行、滑块分段控件动效与固定高度底部已选托盘。
 - **实时按需中文翻译**：`start` 常驻模式下对当前可见的未缓存英文说明通过 `POST` 请求异步补译并写入本地缓存（`0600` 权限），支持 `中 / EN` 实时切换；本地 SVG/PNG 图标经过目录越界与脚本消毒后按 `logoMap` 去重下发。
@@ -88,7 +91,7 @@
 ### 4. 零侵入 CDP 架构与原生 macOS 菜单栏应用
 - 零第三方 Node.js 依赖，克隆即用，无需 `npm install`。
 - 严格限定在主聊天输入框内响应（排除搜索框、设置弹窗、Monaco/终端编辑器），检查 `event.isComposing` 避免中文输入法误触，排除 `https://`、`http://`、`file://`、文件路径和 `///`。
-- 内置 `apps/macos/` 原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，`.app` 约 `2.4 MB` / `.dmg` 约 `1.0 MB`），提供 `LSMultipleInstancesProhibited` + POSIX `flock` 单实例锁、`--exit-on-stdin-eof` 子进程联动回收、开机自启（`SMAppService`）及 **macOS 钥匙串（Keychain）** 密钥存储。
+- 内置 `apps/macos/` 原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，`.app` 约 `2.4 MB` / `.dmg` 约 `1.1 MB`），提供 `LSMultipleInstancesProhibited` + POSIX `flock` 单实例锁、`--exit-on-stdin-eof` 子进程联动回收、开机自启（`SMAppService`）及 **macOS 钥匙串（Keychain）** 密钥存储。
 
 ---
 
@@ -104,7 +107,7 @@
 
 | 平台 | 交付形式 | 下载哪个文件 | 启动方式 | 状态说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS**（Apple Silicon `arm64` · 13+） | **原生菜单栏应用 `.dmg` 安装包** | `DoubleSlash-0.9.5-arm64.dmg` + `.sha256` | 拖入「应用程序」打开即可（需本机 Node.js `>= 18`） | 完整支持并已实机验证 |
+| **macOS**（Apple Silicon `arm64` · 13+） | **原生菜单栏应用 `.dmg` 安装包** | `DoubleSlash-0.9.6-arm64.dmg` + `.sha256` | 拖入「应用程序」打开即可（需本机 Node.js `>= 18`） | 完整支持并已实机验证 |
 | **macOS**（Intel `x86_64`） | **无预编译 `.dmg`，使用 CLI 脚本** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | 依赖本机 Node.js `>= 18` |
 | **Windows**（`x64` / `arm64`） | **暂无 `.exe` / `.msi` 安装包，使用源码 + PowerShell 脚本** | `Source code (zip)` / `git clone` | 解压后运行 `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Windows 实机回归 |
 | **Linux**（`x64` / `arm64`） | **暂无 `.AppImage` / `.deb` 安装包，使用源码 + Shell 脚本** | `Source code (tar.gz)` / `git clone` | 解压后运行 `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Linux 实机回归 |
@@ -113,8 +116,8 @@
 
 ### macOS 安装包（Apple Silicon）
 
-- **安装包**：`DoubleSlash-0.9.5-arm64.dmg`（`arm64` · macOS 13+，约 `1.0 MB`）
-- **校验文件**：`DoubleSlash-0.9.5-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`）
+- **安装包**：`DoubleSlash-0.9.6-arm64.dmg`（`arm64` · macOS 13+，约 `1.1 MB`）
+- **校验文件**：`DoubleSlash-0.9.6-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.6-arm64.dmg.sha256`）
 - **运行依赖**：本机仍需安装 **Node.js `>= 18`**（应用自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
 
 > 当前 Release 安装包采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。拖入「应用程序」后若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -cr /Applications/DoubleSlash.app`。
@@ -134,18 +137,14 @@ cd antigravity-doubleslash
 # 仅构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
 ./apps/macos/build.sh
 
-# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.5-arm64.dmg）
+# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.6-arm64.dmg）
 ./apps/macos/build.sh --dmg
 
 # 构建并安装到 /Applications/DoubleSlash.app
 ./apps/macos/build.sh --install
 ```
 
-- 若 Antigravity 当前以普通模式运行，菜单栏面板会提示并等待你点击 **「重启 Antigravity 并启用」**，不会未经确认关闭窗口；退出 `DoubleSlash` 时自动卸载页面注入并保留 Antigravity 继续运行。
-- 当前应用采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。他人安装后若 macOS 拦截提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：
-  ```bash
-  xattr -cr /Applications/DoubleSlash.app
-  ```
+- 若 Antigravity 当前以普通模式运行，菜单栏面板会提示并等待你点击 **「重启 Antigravity 并启用」**，不会未经确认关闭窗口；退出 `DoubleSlash` 时自动卸载页面注入并保留 Antigravity 继续运行。首次打开的 Ad-hoc 签名放行说明见上方 [macOS 安装包](#macos-安装包apple-silicon)。
 
 ### 方式二：跨平台 CLI
 
@@ -201,7 +200,7 @@ node ./src/cli.mjs doctor
 | `//` 后继续输入文字 | 实时过滤名称、中文译文与英文说明 |
 | `↑` / `↓` | 移动当前高亮行 |
 | `Space` | 勾选 / 取消勾选当前项（支持跨分类多选） |
-| `←` / `→` | 在 `推荐` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` 间切换（不劫持 `Tab` 键） |
+| `←` / `→` | 在 `推荐` / `Plugins` / `Skills & Rules` / `MCP` / `Agents` 间切换（不劫持 `Tab` 键） |
 | `Enter` | 插入全部已选项；若尚未勾选，直接插入当前高亮项 |
 | `Esc` 或再输入一个 `/`（`///`） | 立即关闭弹窗并保留普通文本 |
 | 单击复选框或条目任意位置 | 勾选 / 取消勾选并保持弹窗打开 |
@@ -245,7 +244,7 @@ node ./src/cli.mjs [command] [options]
 | `--ai-thinking-level` / `AGY_AI_THINKING_LEVEL` | `auto` | `auto` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `--ai-custom-hint` / `AGY_AI_CUSTOM_HINT` | 空 | 可选推荐偏好提示 |
 | `--include-auto-skills` | 关闭 | 包含标记了 `disable-slash-command: true` 的技能 |
-| `--json` | 关闭 | 结构化 JSON 输出（`doctor` / `index` / `detach` / `prune-cache` / `ai-test`） |
+| `--json` | 关闭 | 结构化 JSON 输出（适用于 `attach` / `doctor` / `index` / `detach` / `prune-cache` / `ai-test` / `list-models` / `ollama-probe`） |
 
 数据目录默认位于操作系统用户标准目录（`$XDG_DATA_HOME/agy-slash-multi-picker/`，macOS/Linux 回退 `~/.local/share/agy-slash-multi-picker/`，Windows 回退 `%LOCALAPPDATA%\agy-slash-multi-picker\`），包含 `usage.json`、`translations-zh.json`（权限 `0600`）、可选自定义说明覆盖文件 `descriptions.json` 与可选出处覆盖文件 `origins.json`（键为 `plugin:<name>`、`skill:<name>` 或 `mcp:<server>`）。不会向项目目录或 Antigravity 安装目录写入任何数据。
 
@@ -284,7 +283,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、GitHub 出处解析与严格官方分类、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`38 / 38` 通过）。
+测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、GitHub 出处解析与严格官方分类、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`41 / 41` 通过）。
 
 ---
 

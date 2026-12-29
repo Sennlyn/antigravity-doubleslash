@@ -13,18 +13,26 @@ const EN_STOPWORDS = new Set([
   'you', 'your', 'can', 'will',
 ]);
 
+export const CJK_STOP_CHARS = new Set([
+  '我', '你', '他', '她', '它', '们', '的', '了', '吗', '呢', '吧', '啊', '呀', '哦', '嘛',
+  '个', '些', '这', '那', '是', '在', '有', '就', '都', '也', '还', '要', '会', '能', '可',
+  '帮', '把', '被', '给', '让', '向', '跟', '和', '与', '或', '及', '等', '着', '过', '来',
+  '去', '说', '做', '用', '看', '下', '上', '里', '中', '再', '先', '很', '太', '多', '少',
+]);
+
 /**
  * Generic bilingual intent concept groups for enhanced zero-token local recommendation.
  * Contains domain concepts only — zero personal plugin or MCP server names.
  */
 export const INTENT_CONCEPTS = [
+  { label: '追问澄清', cues: ['问我', '提问', '追问', '反问', '拷问', '盘问', '采访', '访谈', '面试', '向我提问', '问几个', '多问', '问清楚', '理清思路', '理清需求', '梳理需求', '需求确认', '对齐需求', '对齐方案', '压力测试', '头脑风暴', '问卷', '澄清', '聊清楚', '确认细节', '拿不准', '不知道怎么选', '纠结', 'grill', 'interview', 'questionnaire', 'clarify', 'clarification', 'stress-test', 'relentless', 'question', 'questions', 'sharpen', 'elicit', 'alignment', 'brainstorm', 'socratic'] },
   { label: '界面设计', cues: ['页面', '界面', '样式', '布局', '配色', '美观', '太丑', '好看', '前端', '设计稿', '组件', '响应式', '动画', 'ui', 'ux', 'css', 'tailwind', 'layout', 'design', 'frontend', 'component', 'styling'] },
   { label: '排错调试', cues: ['报错', '错误', '异常', '崩溃', '调试', '排查', '卡顿', '慢', '不工作', '修复', '修bug', 'bug', 'debug', 'error', 'crash', 'stack', 'exception', 'regression', 'slow', 'leak', 'trace', 'fix'] },
   { label: '浏览器自动化', cues: ['网页', '浏览器', '打开网站', '点一下', '点击', '填写', '表单', '截图', '抓取', '登录', '网站', 'browser', 'webpage', 'screenshot', 'click', 'form', 'navigate', 'automation', 'dom', 'network', 'devtools'] },
   { label: '文档与接口', cues: ['文档', '接口', '手册', '用法', '参数', '版本', 'sdk', 'api', 'docs', 'documentation', 'library', 'framework', 'reference', 'readme', 'wiki'] },
   { label: '测试验证', cues: ['测试', '单测', '回归', '用例', '断言', '覆盖率', '验收', 'test', 'testing', 'unit', 'e2e', 'tdd', 'qa', 'assert', 'spec'] },
   { label: '代码审查与重构', cues: ['审查', '重构', '优化代码', '规范', '评审', '提交', '分支', '合并', 'review', 'refactor', 'pr', 'diff', 'lint', 'commit', 'git', 'github'] },
-  { label: '规划与推理', cues: ['规划', '计划', '方案', '拆解', '思考', '推理', '架构', '权衡', '采访', '追问', 'plan', 'architecture', 'reasoning', 'thinking', 'brainstorm', 'grill', 'decision'] },
+  { label: '规划与推理', cues: ['规划', '计划', '拆解', '思考', '推理', '架构', '权衡', '方案设计', 'plan', 'architecture', 'reasoning', 'thinking', 'decision', 'tradeoff', 'spec'] },
   { label: '多代理协作', cues: ['并行', '多开', '分工', '团队', '协作', '工作流', '自动化流程', 'swarm', 'parallel', 'multi-agent', 'workflow', 'orchestrate', 'team'] },
   { label: '论文与文献', cues: ['论文', '文献', '期刊', '引文', '综述', '临床', '预印本', '数据集', 'paper', 'literature', 'pubmed', 'arxiv', 'biorxiv', 'citation', 'clinical', 'trial'] },
   { label: '生物与化学', cues: ['蛋白', '基因', '突变', '分子', '化合物', '药靶', '结构', '序列', 'protein', 'gene', 'variant', 'molecule', 'compound', 'ligand', 'chemistry', 'alphafold', 'pdb', 'dna', 'rna'] },
@@ -97,18 +105,23 @@ export function tokenizeBilingual(text, { dropStopwords = true } = {}) {
     }
   }
 
-  // 3. CJK character bigrams + unigrams
+  // 3. CJK character bigrams + filtered unigrams (skip ultra-common pronouns/particles to prevent noise)
   const cjkRuns = text.match(CJK_RUN_REGEX);
   if (cjkRuns) {
     for (const run of cjkRuns) {
       if (run.length === 1) {
-        tokens.push(run);
+        if (!dropStopwords || !CJK_STOP_CHARS.has(run)) {
+          tokens.push(run);
+        }
       } else {
         for (let i = 0; i < run.length - 1; i += 1) {
           tokens.push(run.slice(i, i + 2));
         }
         for (let i = 0; i < run.length; i += 1) {
-          tokens.push(run[i]);
+          const ch = run[i];
+          if (!dropStopwords || !CJK_STOP_CHARS.has(ch)) {
+            tokens.push(ch);
+          }
         }
       }
     }

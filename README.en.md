@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.5-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.6-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -72,15 +72,18 @@ Instead of injecting plain text, DoubleSlash reuses the Antigravity composer's (
 
 ### 2. Dual-Mode Recommendation (Local Default · Opt-in AI)
 Switch between `Local` and `AI` directly inside the popup header:
-- **Local Enhanced Mode (default · zero tokens · zero egress)**: bilingual tokenization + BM25 + 16 generic intent concepts + URL cues + local usage frequency weighting + plugin diversity dampening + rule suppression, with visible match tags.
-- **AI Semantic Mode (opt-in)**: renders local results in 0ms first, then asynchronously reranks using your configured **Ollama (free local) / OpenAI-compatible / Google Gemini / Anthropic** endpoint with the redacted draft, workspace signals, and attached pills.
+- **Local Enhanced Mode (default · zero tokens · zero egress)**: bilingual tokenization (with CJK pronoun/particle stop-char filtering) + BM25 + 17 generic intent concepts (including a dedicated `追问澄清` group that surfaces interactive interview/questioning skills from colloquial phrases) + URL cues + local usage frequency weighting + plugin diversity dampening + rule suppression, with visible match tags.
+- **AI Semantic Mode (opt-in)**: renders local results in 0ms first, then asynchronously reranks using your configured **Ollama (free local) / OpenAI-compatible / Google Gemini / Anthropic** endpoint with the redacted draft, workspace signals, soft local intent hints, and attached pills. The `72`-item candidate pool reserves the top `28` cross-type matches plus fair per-kind quotas so large Plugin/MCP counts never starve Skills.
   - **Live model discovery**: the macOS Settings panel places a `Fetch Official Models` button right beside `API Key`, querying the provider's official `/models` endpoint instead of relying on stale hardcoded lists.
   - **Configurable thinking effort**: supports `auto / minimal / low / medium / high / xhigh` (maps Gemini `2.5-*` to `thinkingBudget: 0` and newer families to `thinkingLevel` so reasoning tokens do not exhaust short timeouts), falling back silently to local results on error or timeout.
   - **In-memory LRU & race protection**: drafts are never persisted to disk, and stale requests abort automatically when the draft changes.
 
 ### 3. Native Apple Monochrome UI, Grouped Picks & Source Attribution
-- Five tabs mirror Antigravity's `Plugins → Installed` page: `Recommended` | `Plugins` | `Skills & Rules` | `Agents` | `MCP`.
-- **Curated, grouped `Recommended` tab**: separates picks under clean section headers (`Plugins` / `Skills` / `MCP Servers` / `Agents` / `Rules`). AI mode displays **only** AI picks (typically `1–6` items with inline reasons); Local mode caps the default shortlist at `<= 9` items (`<= 3` per kind) with an optional expand toggle.
+- Five tabs mirror Antigravity's `Plugins → Installed` page: `Recommended` | `Plugins` | `Skills & Rules` | `MCP` | `Agents` (`Agents` placed last).
+- **Three `Recommended` tab states**:
+  - **Empty draft (`//`)**: lists **`2–5` frequent items per category independently** (`Plugins` / `Skills` / `MCP Servers` / `Agents` / `Rules`), falling back to built-in/default items up to `min(2, available)` when usage history is sparse.
+  - **With draft · AI mode**: shows grouped AI picks with inline reasons above, followed by a separate **`常用推荐` (Frequently Used)** section with up to `4` deduplicated frequent items, plus a collapsed local-expansion toggle.
+  - **With draft · Local mode**: groups the draft-matched shortlist and caps it at `<= 9` items (`<= 3` per kind), with an optional expand toggle.
 - **Strict built-in-only official tier & origin attribution**: only Antigravity built-ins (`~/.gemini/antigravity/builtin/`) are marked official (`官方内置`, `officialTier: 1`); marketplace or website downloads are classified as `Other` (`其他`, `officialTier: 0`). The left-aligned Source column surfaces GitHub repo origins (`owner/repo`) from `plugin.json`, `SKILL.md`, `.git/config`, or user-local `origins.json`, with the full URL shown inside the hover popover.
 - **Restrained Apple monochrome palette**: solid opaque light porcelain / dark graphite sheets with zero `backdrop-filter` blur and no rainbow row washes — system blue is reserved strictly for checked checkboxes and the primary insert button.
 - **On-demand real-time translation**: `start` daemon mode lazily translates visible uncached English descriptions via `POST` into a local cache (`0600` permissions) with instant `中 / EN` toggling; local SVG/PNG logos are path-checked, script-sanitized, and deduplicated via `logoMap`.
@@ -88,7 +91,7 @@ Switch between `Local` and `AI` directly inside the popup header:
 ### 4. Zero-Intrusion CDP & Native macOS Menu Bar App
 - Zero third-party Node.js dependencies — clone and run with no `npm install`.
 - Scoped strictly to the main chat composer (ignores search bars, settings dialogs, Monaco, and terminals), respects `event.isComposing` for CJK IMEs, and ignores `https://`, `http://`, `file://`, file paths, and `///`.
-- Native SwiftUI menu bar app in `apps/macos/` (`arm64` · macOS 13+, ~`2.4 MB` `.app` / ~`1.0 MB` `.dmg`) featuring `LSMultipleInstancesProhibited` + POSIX `flock` single-instance locking, `--exit-on-stdin-eof` orphan daemon cleanup, `SMAppService` launch at login, and **macOS Keychain** API key storage.
+- Native SwiftUI menu bar app in `apps/macos/` (`arm64` · macOS 13+, ~`2.4 MB` `.app` / ~`1.1 MB` `.dmg`) featuring `LSMultipleInstancesProhibited` + POSIX `flock` single-instance locking, `--exit-on-stdin-eof` orphan daemon cleanup, `SMAppService` launch at login, and **macOS Keychain** API key storage.
 
 ---
 
@@ -104,7 +107,7 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 | Platform | Package Format | File to Download | How to Run | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS** (Apple Silicon `arm64` · 13+) | **Native menu bar app (`.dmg` installer)** | `DoubleSlash-0.9.5-arm64.dmg` + `.sha256` | Drag to Applications and launch (requires Node.js `>= 18`) | Fully supported & verified |
+| **macOS** (Apple Silicon `arm64` · 13+) | **Native menu bar app (`.dmg` installer)** | `DoubleSlash-0.9.6-arm64.dmg` + `.sha256` | Drag to Applications and launch (requires Node.js `>= 18`) | Fully supported & verified |
 | **macOS** (Intel `x86_64`) | **No prebuilt `.dmg`; CLI script** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | Requires Node.js `>= 18` |
 | **Windows** (`x64` / `arm64`) | **No `.exe` / `.msi` installer yet; source + PowerShell script** | `Source code (zip)` / `git clone` | Extract and run `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | Zero deps (no `npm install`); starter script, not yet tested on Windows |
 | **Linux** (`x64` / `arm64`) | **No `.AppImage` / `.deb` installer yet; source + Shell script** | `Source code (tar.gz)` / `git clone` | Extract and run `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | Zero deps (no `npm install`); starter script, not yet tested on Linux |
@@ -113,8 +116,8 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 ### macOS Installer (Apple Silicon)
 
-- **Installer**: `DoubleSlash-0.9.5-arm64.dmg` (`arm64` · macOS 13+, ~`1.0 MB`)
-- **Checksum**: `DoubleSlash-0.9.5-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.5-arm64.dmg.sha256`)
+- **Installer**: `DoubleSlash-0.9.6-arm64.dmg` (`arm64` · macOS 13+, ~`1.1 MB`)
+- **Checksum**: `DoubleSlash-0.9.6-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.6-arm64.dmg.sha256`)
 - **Runtime prerequisite**: **Node.js `>= 18`** installed on your machine (auto-detected from Homebrew, `/usr/local/bin`, nvm, volta, asdf, or fnm).
 
 > Release builds are **Ad-hoc signed** (no paid Apple Developer ID notarization). If Gatekeeper blocks first launch, allow it under *System Settings → Privacy & Security*, or run `xattr -cr /Applications/DoubleSlash.app`.
@@ -134,18 +137,14 @@ cd antigravity-doubleslash
 # Build .app (outputs apps/macos/dist/DoubleSlash.app)
 ./apps/macos/build.sh
 
-# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.5-arm64.dmg)
+# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.6-arm64.dmg)
 ./apps/macos/build.sh --dmg
 
 # Build and install to /Applications/DoubleSlash.app
 ./apps/macos/build.sh --install
 ```
 
-- When Antigravity is running without CDP enabled, the menu bar popover prompts you to click **Restart Antigravity & Enable** rather than force-closing open chats. Quitting `DoubleSlash` detaches the injected UI while leaving Antigravity running.
-- The local build uses **Ad-hoc signing** (no paid Apple Developer ID notarization). If Gatekeeper blocks first launch, allow it under *System Settings → Privacy & Security*, or run:
-  ```bash
-  xattr -cr /Applications/DoubleSlash.app
-  ```
+- When Antigravity is running without CDP enabled, the menu bar popover prompts you to click **Restart Antigravity & Enable** rather than force-closing open chats. Quitting `DoubleSlash` detaches the injected UI while leaving Antigravity running. See [macOS Installer](#macos-installer-apple-silicon) above for the Ad-hoc signing note.
 
 ### Option 2: Cross-Platform CLI
 
@@ -201,7 +200,7 @@ node ./src/cli.mjs doctor
 | Type after `//` | Filter names, Chinese translations, and English descriptions live |
 | `↑` / `↓` | Move highlighted row |
 | `Space` | Toggle checkbox selection (multi-select across tabs) |
-| `←` / `→` | Cycle `Recommended` / `Plugins` / `Skills & Rules` / `Agents` / `MCP` (`Tab` is left untouched) |
+| `←` / `→` | Cycle `Recommended` / `Plugins` / `Skills & Rules` / `MCP` / `Agents` (`Tab` is left untouched) |
 | `Enter` | Insert all checked items, or insert the highlighted row if none are checked |
 | `Esc` or third `/` (`///`) | Close popup and keep plain text |
 | Single-click checkbox or row | Toggle selection without closing the popup |
@@ -245,7 +244,7 @@ Commands:
 | `--ai-thinking-level` / `AGY_AI_THINKING_LEVEL` | `auto` | `auto` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `--ai-custom-hint` / `AGY_AI_CUSTOM_HINT` | empty | Optional recommendation preference hint |
 | `--include-auto-skills` | off | Include skills marked `disable-slash-command: true` |
-| `--json` | off | Structured JSON output (`doctor` / `index` / `detach` / `prune-cache` / `ai-test`) |
+| `--json` | off | Structured JSON output (`attach` / `doctor` / `index` / `detach` / `prune-cache` / `ai-test` / `list-models` / `ollama-probe`) |
 
 User-local caches live in the OS standard data directory (`$XDG_DATA_HOME/agy-slash-multi-picker/`, falling back to `~/.local/share/agy-slash-multi-picker/` on macOS/Linux or `%LOCALAPPDATA%\agy-slash-multi-picker\` on Windows): `usage.json`, `translations-zh.json` (`0600`), optional `descriptions.json` overrides, and optional `origins.json` source URL overrides (`plugin:<name>`, `skill:<name>`, or `mcp:<server>`). Nothing is written inside the repo or Antigravity installation directory.
 
@@ -283,7 +282,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, GitHub origin parsing and strict built-in classification, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, and a repo-wide audit preventing hardcoded local usernames or paths (`38 / 38` passing).
+The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, GitHub origin parsing and strict built-in classification, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, and a repo-wide audit preventing hardcoded local usernames or paths (`41 / 41` passing).
 
 ---
 

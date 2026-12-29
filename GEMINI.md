@@ -49,7 +49,7 @@
   - 检查 `event.isComposing`，在中文输入法组合态下不触发、不吞键。
   - 再输入一个 `/`（即 `///`）或按 `Esc`，立即关闭弹窗并保留普通文本。
 - **纯键盘交互**：
-  - `//` 后继续输入文字实时过滤；`↑`/`↓` 移动高亮；`Space` 切换多选勾选；`←`/`→` 切换分类（`推荐` / `Plugins` / `Skills & Rules` / `Agents` / `MCP`；不劫持 `Tab`）；`Enter` 确认插入；点击外部或失焦关闭。
+  - `//` 后继续输入文字实时过滤；`↑`/`↓` 移动高亮；`Space` 切换多选勾选；`←`/`→` 切换分类（`推荐` / `Plugins` / `Skills & Rules` / `MCP` / `Agents`；不劫持 `Tab`）；`Enter` 确认插入；点击外部或失焦关闭。
 - **写回输入框（框架状态同步）**：
   - 严禁仅修改 `textContent`/`innerText`（可能导致 React/受控编辑器状态不同步、发送时丢失内容）。必须通过 `document.execCommand('insertText')` / `InputEvent` / 原生 value setter 触发编辑器内部状态更新。
 - **运行时隔离与零副作用**：
@@ -61,7 +61,7 @@
   - **默认官方胶囊格式**：优先通过 Antigravity 输入框内置粘贴解析器（`ClipboardEvent('paste')` 传入官方 `qy()` Markdown 链接）生成原生 `contextScopeItemMention` 胶囊，自动附带官方 Logo、悬浮提示与跳转链接：Skill 插入 `slashCommand` 胶囊，插件托管 MCP 插入 `plugin` 胶囊（同插件多 MCP 额外附 `MCP: <server>` 消歧），独立 MCP 使用与官方 `MCP App:` 同款的 `textBlock` 胶囊（携带显式路由提示文本）。
   - **纯文本回退**：传 `--plain-text`、自定义 `--mcp-template` 或宿主未接管粘贴事件时，自动退回纯文本前置 `/skill-a /skill-b` 与末尾合并 `[优先使用 MCP: <server1>, <server2>]`。
 - **交互与视觉规范**：
-  - 面板采用无 `backdrop-filter` 的实面高对比度 **Apple 原生单色风格**（浅色瓷白 / 深色石墨，仅保留系统蓝用于复选框与主确认按钮）与多列 CSS Grid（`勾选`｜`名称与类型`｜`功能说明`｜左对齐`来源`），`推荐` 标签页按 `Plugins / Skills / MCP Servers / Agents / Rules` 分组精选展示（AI 模式仅展示 AI 精选并附折叠本地入口；本地模式默认上限 `9` 条 / 每类 `3` 条），左侧优先展示官方图标（无图标或加载失败时回退统一线宽 SVG）；底部已选托盘固定高度避免勾选位移，支持 `中 / EN` 实时切换及滑块分段控件动效。
+  - 面板采用无 `backdrop-filter` 的实面高对比度 **Apple 原生单色风格**（浅色瓷白 / 深色石墨，仅保留系统蓝用于复选框与主确认按钮）与多列 CSS Grid（`勾选`｜`名称与类型`｜`功能说明`｜左对齐`来源`），`推荐` 标签页按 `Plugins / Skills / MCP Servers / Agents / Rules` 分组精选展示（空草稿每类独立 `2–5` 个常用项；有草稿 AI 模式展示 AI 精选并附加最多 `4` 个去重常用项；本地模式默认上限 `9` 条 / 每类 `3` 条），左侧优先展示官方图标（无图标或加载失败时回退统一线宽 SVG）；底部已选托盘固定高度避免勾选位移，支持 `中 / EN` 实时切换及滑块分段控件动效。
   - 鼠标单击复选框热区或条目任意位置均为勾选/取消勾选（不关闭弹窗），双击条目正文或点击「插入已选」/ 按 `Enter` 执行插入。
 
 ## 5. 本地推荐引擎

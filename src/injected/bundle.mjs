@@ -16,6 +16,7 @@ import {
   composeInsertion,
 } from './trigger.mjs';
 import {
+  CJK_STOP_CHARS,
   INTENT_CONCEPTS,
   expandIntentTokens,
   splitIdentifierParts,
@@ -28,7 +29,7 @@ import { DEFAULT_MCP_TEMPLATE } from '../config.mjs';
 
 export const HOST_ELEMENT_ID = 'agy-slash-multi-picker-host';
 export const GLOBAL_NAMESPACE = '__agySlashMultiPicker';
-export const RUNTIME_VERSION = '0.9.5';
+export const RUNTIME_VERSION = '0.9.6';
 
 /**
  * Self-contained runtime factory executed inside the renderer window (or a simulated window in tests).
@@ -852,7 +853,7 @@ export function runtimeFactory(deps, initialPayload) {
   // Shadow DOM Floating UI & Pure Keyboard / Pointer State Machine
   // Mirrors Antigravity's Installed page taxonomy: Plugins | Skills & Rules | Custom Agents | MCP Servers
   // ---------------------------------------------------------------------------
-  const CATEGORIES = ['recommended', 'plugin', 'skill_rule', 'agent', 'mcp'];
+  const CATEGORIES = ['recommended', 'plugin', 'skill_rule', 'mcp', 'agent'];
   const CATEGORY_LABELS = {
     recommended: '推荐',
     plugin: 'Plugins',
@@ -1094,11 +1095,11 @@ export function runtimeFactory(deps, initialPayload) {
           <button type="button" class="tab-btn" data-tab="skill_rule" role="tab" aria-selected="false">
             <span>Skills &amp; Rules</span><span class="tab-count" data-count="skill_rule"></span>
           </button>
-          <button type="button" class="tab-btn" data-tab="agent" role="tab" aria-selected="false">
-            <span>Agents</span><span class="tab-count" data-count="agent"></span>
-          </button>
           <button type="button" class="tab-btn" data-tab="mcp" role="tab" aria-selected="false">
             <span>MCP</span><span class="tab-count" data-count="mcp"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="agent" role="tab" aria-selected="false">
+            <span>Agents</span><span class="tab-count" data-count="agent"></span>
           </button>
         </div>
       </div>
@@ -1432,7 +1433,7 @@ export function runtimeFactory(deps, initialPayload) {
       domRefs.queryText.classList.add('is-placeholder');
       domRefs.contextBadge.hidden = true;
     } else {
-      domRefs.queryText.textContent = '输入关键词筛选';
+      domRefs.queryText.textContent = '常用推荐 · 输入关键词筛选';
       domRefs.queryText.classList.add('is-placeholder');
       domRefs.contextBadge.hidden = true;
     }
@@ -1492,6 +1493,37 @@ export function runtimeFactory(deps, initialPayload) {
       agent: { label: 'Agents', sub: '智能体' },
       rule: { label: 'Rules', sub: '规则' },
     };
+
+    function getUsageCount(entry) {
+      const u = (state.payload.usageMap || {})[entry.item.id];
+      return typeof u === 'number' ? u : typeof u?.count === 'number' ? u.count : 0;
+    }
+
+    function pickFrequentPerKind(entries, { minPerKind = 2, maxPerKind = 5 } = {}) {
+      const buckets = new Map();
+      for (const entry of entries) {
+        const k = GROUP_ORDER.includes(entry.item.kind) ? entry.item.kind : 'skill';
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(entry);
+      }
+      const picked = [];
+      for (const k of GROUP_ORDER) {
+        const list = buckets.get(k);
+        if (!list || list.length === 0) continue;
+        const sorted = [...list].sort((a, b) => {
+          const uDiff = (b.usageBonus || 0) - (a.usageBonus || 0);
+          if (Math.abs(uDiff) > 0.001) return uDiff;
+          return (b.score || 0) - (a.score || 0);
+        });
+        const used = sorted.filter((e) => getUsageCount(e) > 0);
+        if (used.length >= minPerKind) {
+          picked.push(...used.slice(0, maxPerKind));
+        } else {
+          picked.push(...sorted.slice(0, Math.min(minPerKind, sorted.length)));
+        }
+      }
+      return picked;
+    }
 
     function pickLocalShortlist(entries, maxTotal = 9, maxPerKind = 3) {
       const counts = new Map();
@@ -1568,20 +1600,37 @@ export function runtimeFactory(deps, initialPayload) {
               rest.push(entry);
             }
           }
-          tabBadgeCount = picked.length;
+          const frequentExtras = rest
+            .filter((e) => getUsageCount(e) > 0)
+            .sort((a, b) => (b.usageBonus || 0) - (a.usageBonus || 0))
+            .slice(0, 4)
+            .map((e) => ({ ...e, isFrequentExtra: true }));
+          const frequentIdSet = new Set(frequentExtras.map((e) => e.item.id));
+          const remainingLocal = rest.filter((e) => !frequentIdSet.has(e.item.id));
+
+          tabBadgeCount = picked.length + frequentExtras.length;
           if (state.category === 'recommended') {
             const aiSections = buildGroupedSections(picked, { sortByAi: true });
-            const extraLocal = pickLocalShortlist(rest, 8, 3);
+            const baseSections = [...aiSections];
+            if (frequentExtras.length > 0) {
+              baseSections.push({
+                key: 'frequent-extras',
+                label: '常用推荐',
+                sub: '最近高频使用',
+                items: frequentExtras,
+              });
+            }
+            const extraLocal = pickLocalShortlist(remainingLocal, 8, 3);
             if (state.showMoreLocal && extraLocal.length > 0) {
               const localSections = buildGroupedSections(extraLocal).map((s) => ({
                 ...s,
                 key: `local-${s.key}`,
                 sub: `${s.sub} · 本地补充`,
               }));
-              displaySections = [...aiSections, ...localSections];
+              displaySections = [...baseSections, ...localSections];
               expandFooter = { label: '收起本地补充', action: 'toggle-more-local' };
             } else {
-              displaySections = aiSections;
+              displaySections = baseSections;
               if (extraLocal.length > 0) {
                 expandFooter = {
                   label: `展开更多本地候选 (${extraLocal.length})`,
@@ -1591,19 +1640,27 @@ export function runtimeFactory(deps, initialPayload) {
             }
           }
         } else if (!query) {
-          const shortlist = pickLocalShortlist(catResults, 9, 3);
+          const isEmptyDraft = !cleanedDraft;
+          const shortlist = isEmptyDraft
+            ? pickFrequentPerKind(catResults, { minPerKind: 2, maxPerKind: 5 })
+            : pickLocalShortlist(catResults, 9, 3);
           tabBadgeCount = shortlist.length;
           if (state.category === 'recommended') {
             if (state.showMoreLocal) {
               displaySections = buildGroupedSections(catResults.slice(0, 30));
               if (catResults.length > shortlist.length) {
-                expandFooter = { label: '仅显示精选推荐', action: 'toggle-more-local' };
+                expandFooter = {
+                  label: isEmptyDraft ? '仅显示常用推荐' : '仅显示精选推荐',
+                  action: 'toggle-more-local',
+                };
               }
             } else {
-              displaySections = buildGroupedSections(shortlist);
+              displaySections = buildGroupedSections(shortlist).map((s) =>
+                isEmptyDraft ? { ...s, sub: `${s.sub} · 常用` } : s
+              );
               if (catResults.length > shortlist.length) {
                 expandFooter = {
-                  label: `展开更多本地匹配 (前 ${Math.min(30, catResults.length)} 项)`,
+                  label: `展开更多本地候选 (前 ${Math.min(30, catResults.length)} 项)`,
                   action: 'toggle-more-local',
                 };
               }
@@ -1656,6 +1713,7 @@ export function runtimeFactory(deps, initialPayload) {
     // Helper: filter noisy generic tags ("文本匹配", "高频使用", "官方内置") while keeping useful semantic hints
     function pickSubTag(entry) {
       if (entry.aiPick) return { text: 'AI', isAi: true };
+      if (entry.isFrequentExtra) return { text: '常用', isAi: false };
       if (state.category === 'recommended' && Array.isArray(entry.reasons) && entry.reasons.length > 0) {
         const r = String(entry.reasons[0] || '');
         if (/^意图[:：]/.test(r)) return { text: r.replace(/^意图[:：]\s*/, ''), isAi: false };
@@ -2516,6 +2574,7 @@ try {
     "a","an","and","are","as","at","be","by","for","from","in","into",
     "is","it","of","on","or","that","the","this","to","use","when","with","you","your","can","will"
   ]);
+  const CJK_STOP_CHARS = new Set(${JSON.stringify([...CJK_STOP_CHARS])});
 
   const INTENT_CONCEPTS = ${JSON.stringify(INTENT_CONCEPTS)};
   ${expandIntentTokens.toString()}

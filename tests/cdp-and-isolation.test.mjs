@@ -294,7 +294,7 @@ function createSimulatedDomEnvironment() {
           mb.dataset.mode = mode;
         }
         mk('ai-status', 'span');
-        for (const tab of ['recommended', 'plugin', 'skill_rule', 'agent', 'mcp']) {
+        for (const tab of ['recommended', 'plugin', 'skill_rule', 'mcp', 'agent']) {
           const btn = mk('tab-btn', 'button');
           btn.dataset.tab = tab;
           const cnt = new MiniElement('span', this.ownerDocument);
@@ -574,8 +574,7 @@ test('Injected IIFE bundle is idempotent, isolated in Shadow DOM, ignores non-ch
   win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowDown', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
-  // Switch to MCP tab (skill_rule -> agent -> mcp) and check gamma-browser
-  win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
+  // Switch to MCP tab (skill_rule -> mcp) and check gamma-browser
   win.dispatchEvent(new MiniEvent('keydown', { key: 'ArrowRight', target: composerInput }));
   win.dispatchEvent(new MiniEvent('keydown', { key: ' ', code: 'Space', target: composerInput }));
 
@@ -1100,6 +1099,111 @@ test('PickerDaemon attaches only to verified Hub target over real loopback WebSo
   assert.equal(detachRes.detachedCount, 1);
   assert.equal(targetStates.hub.destroyed, true);
   delete process.env.AGY_PICKER_DATA_DIR;
+});
+
+test('Empty draft // lists 2-5 frequent items per category independently', () => {
+  const { win, doc, composerInput } = createSimulatedDomEnvironment();
+  const makeItems = (kind, count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${kind}:${kind}-${i}`,
+      kind,
+      name: `${kind}-${i}`,
+      description: `Demo ${kind} item ${i}`,
+      slashInsertable: true,
+      officialTier: i === 0 ? 1 : 0,
+    }));
+  const items = [...makeItems('plugin', 6), ...makeItems('skill', 8), ...makeItems('mcp', 4)];
+  const now = Date.now();
+  const usageMap = {
+    'plugin:plugin-1': { count: 9, updatedAt: now },
+    'plugin:plugin-2': { count: 7, updatedAt: now },
+    'plugin:plugin-3': { count: 5, updatedAt: now },
+    'skill:skill-1': { count: 12, updatedAt: now },
+    'skill:skill-2': { count: 11, updatedAt: now },
+    'skill:skill-3': { count: 10, updatedAt: now },
+    'skill:skill-4': { count: 9, updatedAt: now },
+    'skill:skill-5': { count: 8, updatedAt: now },
+    'skill:skill-6': { count: 2, updatedAt: now },
+    'skill:skill-7': { count: 1, updatedAt: now },
+    'mcp:mcp-2': { count: 6, updatedAt: now },
+  };
+  const scriptSource = buildInjectedScript({ items, usageMap, config: { defaultLang: 'zh', recommendMode: 'local' } });
+  vm.runInContext(scriptSource, vm.createContext(Object.assign(win, { AbortController, setTimeout, clearTimeout })));
+
+  composerInput.value = '//';
+  composerInput.setSelectionRange(2, 2);
+  composerInput.focus();
+  win[GLOBAL_NAMESPACE].evaluateNow();
+
+  const sr = doc.getElementById(HOST_ELEMENT_ID).shadowRoot;
+  const listHtml = sr.querySelector('.list').innerHTML;
+  const recCount = Number(sr.querySelector('[data-count="recommended"]').textContent);
+  // plugins: 3 used (2-5), skills: 5 top used (capped at 5 from 7 used), mcps: 2 (1 used + 1 fallback) => 10 total
+  assert.equal(recCount, 10);
+  assert.ok(listHtml.includes('plugin-1') && listHtml.includes('plugin-2') && listHtml.includes('plugin-3'));
+  assert.ok(!listHtml.includes('plugin-4'));
+  assert.ok(listHtml.includes('skill-1') && listHtml.includes('skill-5'));
+  assert.ok(!listHtml.includes('skill-6') && !listHtml.includes('skill-7'));
+  assert.ok(listHtml.includes('mcp-2') && listHtml.includes('mcp-0'));
+  assert.ok(listHtml.includes('常用'));
+  win[GLOBAL_NAMESPACE].destroy();
+});
+
+test('AI mode appends 2-4 deduplicated frequent items after AI picks and places Agents tab last', () => {
+  const { win, doc, composerInput } = createSimulatedDomEnvironment();
+  const items = [
+    { id: 'skill:ai-pick-1', kind: 'skill', name: 'ai-pick-1', description: 'AI UI pick', slashInsertable: true },
+    { id: 'mcp:freq-1', kind: 'mcp', name: 'freq-1', description: 'Frequent MCP 1', slashInsertable: true },
+    { id: 'skill:freq-2', kind: 'skill', name: 'freq-2', description: 'Frequent Skill 2', slashInsertable: true },
+    { id: 'plugin:freq-3', kind: 'plugin', name: 'freq-3', description: 'Frequent Plugin 3', slashInsertable: true },
+    { id: 'skill:freq-4', kind: 'skill', name: 'freq-4', description: 'Frequent Skill 4', slashInsertable: true },
+    { id: 'skill:freq-5', kind: 'skill', name: 'freq-5', description: 'Frequent Skill 5', slashInsertable: true },
+    { id: 'agent:a1', kind: 'agent', name: 'a1', description: 'Agent 1', slashInsertable: true },
+  ];
+  const now = Date.now();
+  const usageMap = {
+    'skill:ai-pick-1': { count: 99, updatedAt: now },
+    'mcp:freq-1': { count: 15, updatedAt: now },
+    'skill:freq-2': { count: 12, updatedAt: now },
+    'plugin:freq-3': { count: 10, updatedAt: now },
+    'skill:freq-4': { count: 8, updatedAt: now },
+    'skill:freq-5': { count: 3, updatedAt: now },
+  };
+  const scriptSource = buildInjectedScript({
+    items,
+    usageMap,
+    config: { defaultLang: 'zh', recommendMode: 'ai', aiConfigured: true },
+  });
+  vm.runInContext(scriptSource, vm.createContext(Object.assign(win, { AbortController, setTimeout, clearTimeout })));
+
+  composerInput.value = '帮我优化首页样式 //';
+  composerInput.setSelectionRange(11, 11);
+  composerInput.focus();
+  const api = win[GLOBAL_NAMESPACE];
+  api.evaluateNow();
+  api.applyAiRecommendations({
+    ok: true,
+    fallback: false,
+    latencyMs: 520,
+    summary: '首页样式优化',
+    picks: [{ id: 'skill:ai-pick-1', score: 0.95, reason: '优化布局配色' }],
+  });
+
+  const sr = doc.getElementById(HOST_ELEMENT_ID).shadowRoot;
+  const listHtml = sr.querySelector('.list').innerHTML;
+  const recCount = Number(sr.querySelector('[data-count="recommended"]').textContent);
+  // 1 AI pick + 4 deduplicated frequent items (freq-5 dropped, ai-pick-1 not duplicated)
+  assert.equal(recCount, 5);
+  assert.ok(listHtml.includes('常用推荐'));
+  assert.ok(listHtml.includes('freq-1') && listHtml.includes('freq-4'));
+  assert.ok(!listHtml.includes('freq-5'));
+  assert.equal(listHtml.match(/data-id="skill:ai-pick-1"/g)?.length, 1);
+
+  const bundleSource = fs.readFileSync(path.join(REPO_ROOT, 'src', 'injected', 'bundle.mjs'), 'utf8');
+  const tabOrderMatch = [...bundleSource.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tabOrderMatch, ['recommended', 'plugin', 'skill_rule', 'mcp', 'agent']);
+  assert.match(bundleSource, /const CATEGORIES = \['recommended', 'plugin', 'skill_rule', 'mcp', 'agent'\];/);
+  api.destroy();
 });
 
 // ---------------------------------------------------------------------------

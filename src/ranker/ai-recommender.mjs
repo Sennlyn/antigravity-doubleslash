@@ -8,17 +8,27 @@ import {
   normalizeAiThinkingLevel,
 } from '../config.mjs';
 import { redactInlineSecrets } from '../discovery/mcp.mjs';
+import { expandIntentTokens } from './bm25.mjs';
 
 const SYSTEM_PROMPT = [
-  'You are an intelligent tool-routing assistant for an IDE chat composer.',
-  'Given the user draft for the current turn, workspace signals, and a compact list of available capabilities (plugins, skills, agents, MCP servers, rules), choose the capabilities most helpful for THIS turn.',
-  'Rules:',
-  '- Return ONLY valid JSON (no markdown fences, no prose).',
-  '- Every "id" MUST be copied verbatim from the provided candidates array. Never invent IDs.',
-  '- Prefer minimal high-signal combinations (usually 1-6 items). Avoid redundant duplicates.',
-  '- Do not include capabilities already attached unless clearly still needed.',
-  '- Write "reason" and "summary" concisely in Simplified Chinese (reason <= 24 chars, summary <= 48 chars).',
-  'JSON schema: {"summary":"string","picks":[{"id":"string","score":0.0-1.0,"reason":"string"}]}',
+  'You are a precision tool-routing engine inside an IDE chat composer.',
+  'Given the user draft for THIS turn, workspace signals, soft local intent hints, and a list of available capabilities (plugin, skill, mcp, agent, rule), select ONLY the capabilities that directly improve this turn.',
+  'Decision Rules:',
+  '1. Understand spoken intent, not just literal keywords:',
+  '   - Asking to be questioned, interviewed, grilled, clarified, or stress-tested (e.g. "问我", "追问", "拷问", "问几个问题", "帮我理清", "拿不准", "对齐方案") -> strongly prioritize interactive interviewing / grilling / questionnaire / clarification skills.',
+  '   - UI / layout / visual polish ("太丑", "配色", "排版", "响应式") -> UI/design/CSS skills.',
+  '   - Bugs / console errors / regressions ("报错", "排查", "慢") -> debugging or browser inspection tools.',
+  '   - Docs / APIs / papers / media / office files -> specialized domain tools over generic helpers.',
+  '2. Prefer specialized tools over broad generic tools. Do NOT pick a generic reasoning/thinking MCP merely because the draft contains words like "问题", "问我", "思考", or "方案" when specialized interactive skills exist in candidates.',
+  '3. Surface complementary variants when genuinely helpful: if 2-4 closely related skills/variants directly fit the explicit request (e.g. a quick interview skill and a doc-capturing interview variant, or a skill paired with an inspection MCP), include them so the user can choose.',
+  '4. Quality over padding: calibrate score honestly (0.90-1.00 = exact fit; 0.75-0.89 = strong fit/variant; omit items below 0.70). Returning 1-3 sharp picks beats padding to maxPicks with weak matches.',
+  '5. Do not recommend items listed in alreadyAttachedIds unless essential.',
+  '6. Copy every "id" verbatim from candidates. Never invent or alter IDs.',
+  'Output Format:',
+  '- Return ONLY valid JSON (no markdown fences, no commentary).',
+  '- "summary": concise Simplified Chinese phrase describing the turn intent (<= 24 chars).',
+  '- "reason": concrete Simplified Chinese phrase explaining what THIS tool does for THIS turn (<= 20 chars). Avoid generic filler like "适合当前任务" or "与需求相关".',
+  'Schema: {"summary":"string","picks":[{"id":"string","score":0.0,"reason":"string"}]}',
 ].join('\n');
 
 export function hashDraftContext({
@@ -104,44 +114,54 @@ export function resolveAiConfig(options = {}) {
 }
 
 /**
- * Selects a compact, high-signal candidate pool (<= maxCandidates) so AI calls stay cheap,
- * fast, and never leak full rule bodies or sensitive metadata.
+ * Selects a balanced, high-signal candidate pool (<= maxCandidates) so neither large Plugin/MCP
+ * sets nor large Skill libraries starve each other out, while never leaking rule file contents.
  */
-export function selectCandidatePool(items = [], draftText = '', ranker = null, { maxCandidates = 48 } = {}) {
+export function selectCandidatePool(items = [], draftText = '', ranker = null, { maxCandidates = 72 } = {}) {
   const byId = new Map();
   const pushItem = (item) => {
-    if (!item || !item.id || byId.has(item.id)) return;
-    if (item.kind === 'skill' && item.slashInsertable === false) return;
+    if (!item || !item.id || byId.has(item.id)) return false;
+    if (item.kind === 'skill' && item.slashInsertable === false) return false;
     byId.set(item.id, item);
+    return true;
   };
 
-  // 1. Always include all Plugins and MCP Servers (typically compact and high-leverage)
-  for (const it of items) {
-    if (it && (it.kind === 'plugin' || it.kind === 'mcp' || it.kind === 'agent')) {
-      pushItem(it);
+  const hasRuleIntent = /规则|规范|约束|rule|guideline|gemini\.md|agents\.md/i.test(draftText || '');
+  const rankedEntries =
+    ranker && typeof ranker.rank === 'function'
+      ? ranker.rank({ draftText, query: '', category: 'recommended', limit: Math.max(maxCandidates * 3, 200) })
+      : items.map((item) => ({ item }));
+
+  // 1. Reserve top cross-type matches from local BM25 + intent expansion first
+  //    (ensures specialized Skills like interview/grill skills always reach the AI even with 35+ plugins/MCPs)
+  let topCount = 0;
+  for (const entry of rankedEntries) {
+    if (topCount >= 28 || byId.size >= maxCandidates) break;
+    if (entry.item?.kind === 'rule' && !hasRuleIntent) continue;
+    if (pushItem(entry.item)) topCount += 1;
+  }
+
+  // 2. Fair per-kind quotas ordered by relevance (prevents plugins+MCPs from starving Skills)
+  const quotas = [
+    { kind: 'skill', max: 20 },
+    { kind: 'plugin', max: 14 },
+    { kind: 'mcp', max: 14 },
+    { kind: 'agent', max: 6 },
+  ];
+  for (const { kind, max } of quotas) {
+    let added = 0;
+    for (const entry of rankedEntries) {
+      if (byId.size >= maxCandidates || added >= max) break;
+      if (entry.item?.kind !== kind) continue;
+      if (pushItem(entry.item)) added += 1;
     }
   }
 
-  // 2. Fill remaining budget with top local-BM25 Skills (plus rules only if draft mentions rules)
-  const hasRuleIntent = /规则|规范|约束|rule|guideline|gemini\.md|agents\.md/i.test(draftText || '');
-  if (ranker && typeof ranker.rank === 'function') {
-    const ranked = ranker.rank({
-      draftText,
-      query: '',
-      category: 'recommended',
-      limit: maxCandidates * 2,
-    });
-    for (const entry of ranked) {
-      if (byId.size >= maxCandidates) break;
-      if (entry.item.kind === 'rule' && !hasRuleIntent) continue;
-      pushItem(entry.item);
-    }
-  } else {
-    for (const it of items) {
-      if (byId.size >= maxCandidates) break;
-      if (it.kind === 'rule' && !hasRuleIntent) continue;
-      pushItem(it);
-    }
+  // 3. Fill any remaining slots in ranked order (skipping rules unless explicitly requested)
+  for (const entry of rankedEntries) {
+    if (byId.size >= maxCandidates) break;
+    if (entry.item?.kind === 'rule' && !hasRuleIntent) continue;
+    pushItem(entry.item);
   }
 
   return [...byId.values()].slice(0, maxCandidates).map((it) => {
@@ -150,14 +170,15 @@ export function selectCandidatePool(items = [], draftText = '', ranker = null, {
       it.kind === 'rule'
         ? `Rule file ${it.name}`
         : String(it.zhDescription || it.description || '').replace(/\s+/g, ' ').trim();
-    const safeSummary = redactInlineSecrets(rawSummary).slice(0, 110);
-    return {
+    const safeSummary = redactInlineSecrets(rawSummary).slice(0, 140);
+    const entry = {
       id: it.id,
       kind: it.kind,
       name: it.displayName && it.kind === 'plugin' ? it.displayName : it.name,
-      official: Boolean(it.isOfficial || (it.officialTier || 0) > 0),
       summary: safeSummary,
     };
+    if (it.isOfficial || (it.officialTier || 0) > 0) entry.builtin = true;
+    return entry;
   });
 }
 
@@ -171,9 +192,11 @@ export function buildAiUserPrompt({
   maxItems = 6,
 }) {
   const safeDraft = redactInlineSecrets(String(draftText || '').trim()).slice(0, 1200);
+  const { matchedConcepts } = expandIntentTokens(safeDraft);
   const payload = {
     draft: safeDraft,
     maxPicks: maxItems,
+    matchedLocalIntents: matchedConcepts.length > 0 ? matchedConcepts.slice(0, 4) : undefined,
     workspaceSignals: workspaceSignals.slice(0, 10),
     alreadyAttachedIds: attachedIds.slice(0, 12),
     frequentlyUsedIds: topUsedIds.slice(0, 6),
@@ -673,7 +696,7 @@ export class AiRecommender {
     const start = Date.now();
 
     try {
-      const candidates = selectCandidatePool(items, cleanDraft, ranker, { maxCandidates: 48 });
+      const candidates = selectCandidatePool(items, cleanDraft, ranker, { maxCandidates: 72 });
       const validIdSet = new Set(candidates.map((c) => c.id));
       const userPrompt = buildAiUserPrompt({
         draftText: cleanDraft,

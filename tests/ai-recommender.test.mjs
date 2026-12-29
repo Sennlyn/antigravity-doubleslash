@@ -4,6 +4,7 @@ import { createRanker } from '../src/ranker/bm25.mjs';
 import {
   resolveAiConfig,
   selectCandidatePool,
+  buildAiUserPrompt,
   parseAndValidateAiResponse,
   listProviderModels,
   AiRecommender,
@@ -279,4 +280,62 @@ test('User-selected thinking level maps cleanly across Gemini, OpenAI, and Anthr
     catalogVersion: '1',
   });
   assert.equal(captured.at(-1).body.reasoning_effort, 'xhigh');
+});
+
+test('Questioning intent phrases surface interview skills and balanced AI pool prevents plugin/MCP starvation', () => {
+  const plugins = Array.from({ length: 40 }, (_, i) => ({
+    id: `plugin:p-${i}`,
+    kind: 'plugin',
+    name: `p-${i}`,
+    description: `Generic plugin number ${i}`,
+    slashInsertable: true,
+  }));
+  const mcps = Array.from({ length: 40 }, (_, i) => ({
+    id: `mcp:m-${i}`,
+    kind: 'mcp',
+    name: `m-${i}`,
+    description: `Generic MCP server number ${i}`,
+    slashInsertable: true,
+  }));
+  const interviewSkills = [
+    {
+      id: 'skill:interview-plan',
+      kind: 'skill',
+      name: 'interview-plan',
+      description: 'A relentless interview to sharpen a plan or design.',
+      slashInsertable: true,
+    },
+    {
+      id: 'skill:stress-test-design',
+      kind: 'skill',
+      name: 'stress-test-design',
+      description: 'Clarify requirements and stress-test decisions with focused questions.',
+      slashInsertable: true,
+    },
+  ];
+  const noisyDoc = {
+    id: 'mcp:noisy-pronoun',
+    kind: 'mcp',
+    name: 'noisy-pronoun',
+    description: '我是一个普通工具，帮个忙处理数据。',
+    slashInsertable: true,
+  };
+
+  const items = [...plugins, ...mcps, noisyDoc, ...interviewSkills];
+  const ranker = createRanker(items);
+  const ranked = ranker.rank({ draftText: '问我', category: 'recommended' });
+  assert.equal(ranked[0].item.id, 'skill:interview-plan');
+  assert.equal(ranked[1].item.id, 'skill:stress-test-design');
+  assert.ok(ranked[0].reasons.some((r) => r.includes('追问澄清')));
+
+  const pool = selectCandidatePool(items, '问我几个问题理清需求', ranker, { maxCandidates: 72 });
+  assert.equal(pool.length, 72);
+  const poolIds = new Set(pool.map((p) => p.id));
+  assert.ok(poolIds.has('skill:interview-plan'), 'High-signal skill must not be starved by plugins/MCPs');
+  assert.ok(poolIds.has('skill:stress-test-design'));
+
+  const promptObj = JSON.parse(
+    buildAiUserPrompt({ draftText: '问我几个问题理清需求', candidates: pool, maxItems: 6 })
+  );
+  assert.ok(promptObj.matchedLocalIntents.includes('追问澄清'));
 });
