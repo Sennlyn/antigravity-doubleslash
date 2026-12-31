@@ -36,15 +36,35 @@
 
 ## 效果演示
 
-> 以下两张截图均由本仓库真实的 Shadow DOM 界面通过无头 Chrome 在 `2×` Retina 下渲染，使用完全合成的通用示例数据，不包含任何个人插件或私有配置。
+> 以下界面截图均由本仓库真实的 Shadow DOM 组件通过无头 Chrome 在 `2×` Retina 下渲染（末尾插入前后对比图为原生胶囊示意），全部使用完全合成的通用示例数据，不包含任何个人插件或私有配置。
 
-### 浅色瓷白主题 · Apple 单色分组本地精选（左对齐来源与出处）
+### 1. 浅色瓷白主题 · 空草稿 `//` 分组常用推荐
 
-<img src="docs/assets/picker-light.png" alt="DoubleSlash 浅色瓷白主题：Apple 单色分组本地精选与左对齐来源列" width="100%" />
+<img src="docs/assets/picker-light.png" alt="DoubleSlash 浅色瓷白主题：空草稿 // 分组常用推荐与左对齐来源列" width="100%" />
 
-### 深色石墨主题 · AI 精选分组与单色悬浮详情卡
+### 2. 深色石墨主题 · 有草稿 AI 精选 + 常用推荐
 
-<img src="docs/assets/picker-dark.png" alt="DoubleSlash 深色石墨主题：AI 精选分组与悬浮出处详情卡" width="100%" />
+<img src="docs/assets/picker-dark.png" alt="DoubleSlash 深色石墨主题：AI 精选分组与常用推荐" width="100%" />
+
+### 3. 句中触发 `//` · 本地意图推荐与跨类多选
+
+<img src="docs/assets/picker-local-draft.png" alt="DoubleSlash 句中输入 // 触发本地意图推荐并跨分类勾选 3 项" width="100%" />
+
+### 4. `//test` 实时过滤高亮 · `Skills & Rules` 分组与规则勾选
+
+<img src="docs/assets/picker-query-filter.png" alt="DoubleSlash //test 实时过滤与关键词高亮（Skills & Rules 标签页）" width="100%" />
+
+### 5. `EN` 原文切换 · `MCP` 标签页多选与仓库出处
+
+<img src="docs/assets/picker-en-mcp.png" alt="DoubleSlash 切换至 EN 原文说明并在 MCP 标签页多选" width="100%" />
+
+### 6. 悬停详情卡 · 完整说明、匹配依据与 GitHub 出处 URL
+
+<img src="docs/assets/picker-hover-popover.png" alt="DoubleSlash 深色主题悬停展开完整说明与 GitHub 出处 URL" width="100%" />
+
+### 7. 插入效果示意 · 跨类多选 → 官方原生胶囊（含 `Shift+Enter` 换行场景）
+
+<img src="docs/assets/picker-pills-inserted.png" alt="DoubleSlash 跨类多选插入原生官方胶囊效果（含 Shift+Enter 换行保留）" width="100%" />
 
 ---
 

@@ -36,15 +36,35 @@
 
 ## Preview
 
-> Both screenshots below are rendered from this repository's real Shadow DOM UI via headless Chrome at `2×` Retina using 100% synthetic generic demo items. No personal plugins or private configs are shown. (UI copy currently defaults to Chinese with an instant `中 / EN` toggle for descriptions.)
+> All UI screenshots below are rendered from this repository's real Shadow DOM widget via headless Chrome at `2×` Retina (the final before/after card illustrates the resulting native pills), using 100% synthetic generic demo items. No personal plugins or private configs are shown. (UI copy currently defaults to Chinese with an instant `中 / EN` toggle for descriptions.)
 
-### Light Porcelain Theme · Apple Monochrome Grouped Local Shortlist
+### 1. Light Porcelain Theme · Empty-Draft `//` Frequent Picks
 
-<img src="docs/assets/picker-light.png" alt="DoubleSlash Light Porcelain theme showing monochrome grouped local shortlist and left-aligned origin attribution" width="100%" />
+<img src="docs/assets/picker-light.png" alt="DoubleSlash Light Porcelain theme showing empty-draft grouped frequent picks and left-aligned origin attribution" width="100%" />
 
-### Dark Graphite Theme · Grouped AI Picks & Monochrome Detail Popover
+### 2. Dark Graphite Theme · Draft AI Picks + Frequent Extras
 
-<img src="docs/assets/picker-dark.png" alt="DoubleSlash Dark Graphite theme showing grouped AI picks and monochrome detail popover with source URL" width="100%" />
+<img src="docs/assets/picker-dark.png" alt="DoubleSlash Dark Graphite theme showing grouped AI picks and frequently used extras" width="100%" />
+
+### 3. Mid-Sentence `//` · Local Intent Recommendations & Cross-Tab Multi-Select
+
+<img src="docs/assets/picker-local-draft.png" alt="DoubleSlash triggered mid-sentence with local intent grouping and 3 items checked across categories" width="100%" />
+
+### 4. Live Query Filter `//test` · Substring Highlighting in `Skills & Rules`
+
+<img src="docs/assets/picker-query-filter.png" alt="DoubleSlash live //test filter with substring highlights across Skills and Rules" width="100%" />
+
+### 5. `EN` Description Toggle · `MCP` Tab Multi-Select & Repo Origins
+
+<img src="docs/assets/picker-en-mcp.png" alt="DoubleSlash switched to EN original descriptions with multi-selected MCP servers" width="100%" />
+
+### 6. Hover Detail Popover · Full Description, Match Basis & GitHub Source URL
+
+<img src="docs/assets/picker-hover-popover.png" alt="DoubleSlash dark theme opaque hover popover displaying full description and GitHub source URL" width="100%" />
+
+### 7. Native Pill Insertion · Cross-Category Selection with `Shift+Enter` Preserved
+
+<img src="docs/assets/picker-pills-inserted.png" alt="DoubleSlash before/after illustration showing native official pills inserted while preserving Shift+Enter linebreaks" width="100%" />
 
 ---
 
