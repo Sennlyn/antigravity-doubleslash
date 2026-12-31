@@ -6,6 +6,9 @@ import ServiceManagement
 final class RuntimeManager: ObservableObject {
     static let shared = RuntimeManager()
 
+    static let githubRepoURL = "https://github.com/Sennlyn/antigravity-doubleslash"
+    static let latestReleaseApiURL = "https://api.github.com/repos/Sennlyn/antigravity-doubleslash/releases/latest"
+
     @Published var settings: AppSettings
     @Published var state: RuntimeState = .starting
     @Published var stats: CatalogStats?
@@ -20,6 +23,7 @@ final class RuntimeManager: ObservableObject {
     @Published var fetchedModelsByProvider: [String: [String]] = [:]
     @Published var aiTestResult: AiTestResult?
     @Published var aiNotice: String = ""
+    @Published var updateState: UpdateCheckState = .idle
 
     private var daemonProcess: Process?
     private var stdinPipe: Pipe?
@@ -29,9 +33,10 @@ final class RuntimeManager: ObservableObject {
     private var userPaused: Bool = false
     private var isQuitting: Bool = false
     private var hasStarted: Bool = false
+    private var isRefreshingStatus: Bool = false
 
     var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.4"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.7"
     }
 
     var userDataDir: URL {
@@ -123,7 +128,7 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func enrichedEnvironment() -> [String: String] {
+    private func enrichedEnvironment(includeApiKey: Bool = true) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let extraPaths = [
@@ -168,9 +173,11 @@ final class RuntimeManager: ObservableObject {
         if !settings.aiCustomHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             env["AGY_AI_CUSTOM_HINT"] = settings.aiCustomHint.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let apiKey = KeychainStore.load(provider: settings.aiProvider)
-        if !apiKey.isEmpty {
-            env["AGY_AI_API_KEY"] = apiKey
+        if includeApiKey && settings.recommendMode == "ai" {
+            let apiKey = KeychainStore.load(provider: settings.aiProvider)
+            if !apiKey.isEmpty {
+                env["AGY_AI_API_KEY"] = apiKey
+            }
         }
         return env
     }
@@ -231,7 +238,7 @@ final class RuntimeManager: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
-        proc.environment = enrichedEnvironment()
+        proc.environment = enrichedEnvironment(includeApiKey: false)
         let out = Pipe()
         proc.standardOutput = out
         proc.standardError = Pipe()
@@ -334,6 +341,10 @@ final class RuntimeManager: ObservableObject {
     }
 
     func refreshStatus(autoStartIfReady: Bool = false) async {
+        guard !isRefreshingStatus else { return }
+        isRefreshingStatus = true
+        defer { isRefreshingStatus = false }
+
         if detectedNodePath.isEmpty {
             refreshNodeDetection()
             if detectedNodePath.isEmpty {
@@ -902,6 +913,168 @@ final class RuntimeManager: ObservableObject {
                 actionNotice = "登录项设置失败: \(error.localizedDescription)"
             }
         }
+    }
+
+    func openUpdateURL(_ urlString: String) {
+        guard VersionComparator.isAllowedUpdateURL(urlString),
+              let url = URL(string: urlString) else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    private static func formatReleaseNotesPreview(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "" }
+        let lines = raw
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("<!--") && !$0.hasPrefix("---") }
+            .map { line -> String in
+                var s = line
+                while s.hasPrefix("#") { s.removeFirst() }
+                s = s.trimmingCharacters(in: .whitespaces)
+                s = s.replacingOccurrences(of: "**", with: "")
+                s = s.replacingOccurrences(of: "`", with: "")
+                return s
+            }
+            .filter { !$0.isEmpty }
+        let joined = lines.prefix(3).joined(separator: "\n")
+        if joined.count > 220 {
+            return String(joined.prefix(220)) + "…"
+        }
+        return joined
+    }
+
+    func checkForUpdates(silent: Bool = false) async {
+        if case .checking = updateState { return }
+        guard let url = URL(string: Self.latestReleaseApiURL) else { return }
+
+        updateState = .checking
+        if !silent { actionNotice = "正在检查更新…" }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10.0)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("DoubleSlash/\(appVersion)", forHTTPHeaderField: "User-Agent")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                updateState = .failed(message: "无法识别服务端响应")
+                if !silent { actionNotice = "检查更新失败" }
+                return
+            }
+            if http.statusCode == 404 {
+                updateState = .failed(message: "远端尚未发布 Release")
+                if !silent { actionNotice = "远端尚未发布 Release" }
+                return
+            }
+            if http.statusCode == 403 || http.statusCode == 429 {
+                // Fallback to GitHub web redirect (no REST API rate limit)
+                if let fallback = await Self.fetchLatestReleaseViaWebRedirect(currentVersion: appVersion) {
+                    applyUpdateCheckOutcome(
+                        tagName: fallback.tagName,
+                        releaseUrl: fallback.releaseUrl,
+                        dmgUrl: nil,
+                        publishedDate: "",
+                        notesPreview: "通过 GitHub Release 页面检测到新版本（API 暂受限）。",
+                        silent: silent
+                    )
+                    return
+                }
+                updateState = .failed(message: "GitHub API 请求频率受限，请稍后重试")
+                if !silent { actionNotice = "GitHub 请求受限，请稍后重试" }
+                return
+            }
+            guard (200...299).contains(http.statusCode) else {
+                updateState = .failed(message: "请求失败（HTTP \(http.statusCode)）")
+                if !silent { actionNotice = "检查更新失败（HTTP \(http.statusCode)）" }
+                return
+            }
+
+            let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
+            let safeReleaseUrl = VersionComparator.isAllowedUpdateURL(dto.htmlUrl)
+                ? dto.htmlUrl
+                : "\(Self.githubRepoURL)/releases/latest"
+            let assets = dto.assets ?? []
+            let dmgAsset =
+                assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") && $0.name.lowercased().contains("arm64") }) ??
+                assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
+            let safeDmgUrl = dmgAsset.flatMap { VersionComparator.isAllowedUpdateURL($0.browserDownloadUrl) ? $0.browserDownloadUrl : nil }
+            let pubDate = dto.publishedAt.map { String($0.prefix(10)) } ?? ""
+            applyUpdateCheckOutcome(
+                tagName: dto.tagName,
+                releaseUrl: safeReleaseUrl,
+                dmgUrl: safeDmgUrl,
+                publishedDate: pubDate,
+                notesPreview: Self.formatReleaseNotesPreview(dto.body),
+                silent: silent
+            )
+        } catch {
+            let msg = (error as? URLError)?.code == .timedOut
+                ? "连接 GitHub 超时，请检查网络"
+                : "检查失败：\(error.localizedDescription)"
+            updateState = .failed(message: msg)
+            appendLog("检查更新失败: \(error.localizedDescription)")
+            if !silent { actionNotice = msg }
+        }
+    }
+
+    private func applyUpdateCheckOutcome(
+        tagName: String,
+        releaseUrl: String,
+        dmgUrl: String?,
+        publishedDate: String,
+        notesPreview: String,
+        silent: Bool
+    ) {
+        let latestVersion = VersionComparator.normalize(tagName)
+        let currentVersion = VersionComparator.normalize(appVersion)
+        let cmp = VersionComparator.compare(currentVersion, latestVersion)
+
+        switch cmp {
+        case .orderedAscending:
+            let info = ReleaseUpdateInfo(
+                tagName: tagName,
+                version: latestVersion,
+                releaseUrl: releaseUrl,
+                dmgUrl: dmgUrl,
+                publishedDate: publishedDate,
+                notesPreview: notesPreview
+            )
+            updateState = .available(info: info)
+            appendLog("发现新版本 \(tagName)（当前 v\(currentVersion)）")
+            if !silent { actionNotice = "发现新版本 \(tagName)" }
+        case .orderedSame:
+            updateState = .upToDate(current: currentVersion, latest: latestVersion, releaseUrl: releaseUrl)
+            appendLog("检查更新：当前已是最新版本 v\(currentVersion)")
+            if !silent { actionNotice = "当前已是最新版本 v\(currentVersion)" }
+        case .orderedDescending:
+            updateState = .aheadOfLatest(current: currentVersion, latest: latestVersion, releaseUrl: releaseUrl)
+            appendLog("检查更新：本地 v\(currentVersion) 高于远端最新发布 v\(latestVersion)")
+            if !silent { actionNotice = "本地 v\(currentVersion) 高于远端 v\(latestVersion)" }
+        }
+    }
+
+    private static func fetchLatestReleaseViaWebRedirect(currentVersion: String) async -> (tagName: String, releaseUrl: String)? {
+        guard let url = URL(string: "\(githubRepoURL)/releases/latest") else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10.0)
+        req.httpMethod = "HEAD"
+        req.setValue("DoubleSlash/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        guard let (_, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let finalURL = http.url?.absoluteString,
+              VersionComparator.isAllowedUpdateURL(finalURL),
+              let range = finalURL.range(of: "/releases/tag/") else {
+            return nil
+        }
+        let rawTag = String(finalURL[range.upperBound...])
+            .split(whereSeparator: { $0 == "?" || $0 == "#" || $0 == "/" })
+            .first.map(String.init) ?? ""
+        let decodedTag = rawTag.removingPercentEncoding ?? rawTag
+        guard !decodedTag.isEmpty else { return nil }
+        return (tagName: decodedTag, releaseUrl: finalURL)
     }
 
     func cleanupForQuit() {

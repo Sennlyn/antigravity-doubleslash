@@ -29,7 +29,7 @@ import { DEFAULT_MCP_TEMPLATE } from '../config.mjs';
 
 export const HOST_ELEMENT_ID = 'agy-slash-multi-picker-host';
 export const GLOBAL_NAMESPACE = '__agySlashMultiPicker';
-export const RUNTIME_VERSION = '0.9.6';
+export const RUNTIME_VERSION = '0.9.7';
 
 /**
  * Self-contained runtime factory executed inside the renderer window (or a simulated window in tests).
@@ -206,6 +206,16 @@ export function runtimeFactory(deps, initialPayload) {
     return tag === 'P' || tag === 'DIV' || tag === 'LI' || tag === 'PRE' || tag === 'BLOCKQUOTE';
   }
 
+  function isDummyLexicalBr(el) {
+    if (!el || el.tagName !== 'BR') return false;
+    // Antigravity/Lexical inserts `<br data-lexical-managed-linebreak="true">` after `<br>` or decorator pills
+    if (el.getAttribute && el.getAttribute('data-lexical-managed-linebreak') === 'true') {
+      return true;
+    }
+    const parent = el.parentNode;
+    return Boolean(parent && parent.childNodes.length === 1 && isBlockElement(parent));
+  }
+
   function readEditorSnapshot(editorEl) {
     if (!editorEl) return { text: '', caretOffset: 0 };
 
@@ -248,13 +258,7 @@ export function runtimeFactory(deps, initialPayload) {
       }
 
       if (el.tagName === 'BR') {
-        // Ignore Lexical's dummy trailing <br> inside an otherwise empty paragraph
-        const parent = el.parentNode;
-        const isDummyBr =
-          parent &&
-          parent.childNodes.length === 1 &&
-          isBlockElement(parent);
-        if (!isDummyBr) {
+        if (!isDummyLexicalBr(el)) {
           text += '\n';
         }
         return;
@@ -331,8 +335,7 @@ export function runtimeFactory(deps, initialPayload) {
 
       if (el.tagName === 'BR') {
         const parent = el.parentNode;
-        const isDummyBr = parent && parent.childNodes.length === 1 && isBlockElement(parent);
-        if (!isDummyBr) {
+        if (!isDummyLexicalBr(el)) {
           if (safeTarget === consumed && parent) {
             const idx = Array.prototype.indexOf.call(parent.childNodes, el);
             result = { node: parent, offset: Math.max(0, idx) };
@@ -417,6 +420,13 @@ export function runtimeFactory(deps, initialPayload) {
     });
   }
 
+  function matchesNormalizedText(actual, expected) {
+    return (
+      actual === expected ||
+      actual.replace(/\u00A0/g, ' ') === expected.replace(/\u00A0/g, ' ')
+    );
+  }
+
   async function execRangeEdit(editorEl, startOffset, endOffset, insertText) {
     const startPt = resolveDomPointAtLinearOffset(editorEl, startOffset);
     const endPt = resolveDomPointAtLinearOffset(editorEl, endOffset);
@@ -427,18 +437,79 @@ export function runtimeFactory(deps, initialPayload) {
     const expectedText =
       beforeText.slice(0, startOffset) + insertText + beforeText.slice(endOffset);
 
+    const isLexicalEditor =
+      editorEl.getAttribute?.('data-lexical-editor') === 'true' || Boolean(editorEl.__lexicalEditor);
+
+    // For Lexical deletions, dispatch `beforeinput(deleteContentBackward)` FIRST:
+    // In Chromium + Lexical, `execCommand('delete')` can return `true` as a silent no-op and leave
+    // selection shifted when deleting an entire text node right after `<br>` or a decorator pill.
+    if (insertText === '') {
+      if (isLexicalEditor && typeof win.InputEvent === 'function') {
+        try {
+          const delEv = new win.InputEvent('beforeinput', {
+            inputType: 'deleteContentBackward',
+            bubbles: true,
+            cancelable: true,
+          });
+          editorEl.dispatchEvent(delEv);
+          await waitForEditorSync();
+          if (matchesNormalizedText(readEditorSnapshot(editorEl).text, expectedText)) {
+            return true;
+          }
+        } catch {
+          // Fall through to execCommand fallbacks
+        }
+      }
+
+      if (
+        typeof doc.execCommand === 'function' &&
+        matchesNormalizedText(readEditorSnapshot(editorEl).text, beforeText)
+      ) {
+        try {
+          const freshStart = resolveDomPointAtLinearOffset(editorEl, startOffset);
+          const freshEnd = resolveDomPointAtLinearOffset(editorEl, endOffset);
+          setDomSelectionRange(freshStart, freshEnd);
+          await waitForEditorSync();
+          const ok = doc.execCommand('delete', false);
+          if (ok) {
+            await waitForEditorSync();
+            if (matchesNormalizedText(readEditorSnapshot(editorEl).text, expectedText)) {
+              return true;
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      if (
+        typeof doc.execCommand === 'function' &&
+        matchesNormalizedText(readEditorSnapshot(editorEl).text, beforeText)
+      ) {
+        try {
+          const freshStart = resolveDomPointAtLinearOffset(editorEl, startOffset);
+          const freshEnd = resolveDomPointAtLinearOffset(editorEl, endOffset);
+          setDomSelectionRange(freshStart, freshEnd);
+          await waitForEditorSync();
+          const okEmpty = doc.execCommand('insertText', false, '');
+          if (okEmpty) {
+            await waitForEditorSync();
+            if (matchesNormalizedText(readEditorSnapshot(editorEl).text, expectedText)) {
+              return true;
+            }
+          }
+        } catch {
+          // Ignore and return false
+        }
+      }
+      return false;
+    }
+
     if (typeof doc.execCommand === 'function') {
-      const ok =
-        insertText === ''
-          ? doc.execCommand('delete', false)
-          : doc.execCommand('insertText', false, insertText);
+      const ok = doc.execCommand('insertText', false, insertText);
       if (ok) {
         await waitForEditorSync();
-        const afterText = readEditorSnapshot(editorEl).text;
-        if (
-          afterText === expectedText ||
-          afterText.replace(/\u00A0/g, ' ') === expectedText.replace(/\u00A0/g, ' ')
-        ) {
+        if (matchesNormalizedText(readEditorSnapshot(editorEl).text, expectedText)) {
           return true;
         }
       }
@@ -446,7 +517,6 @@ export function runtimeFactory(deps, initialPayload) {
 
     // Standard plain-text paste fallback (handled natively by Lexical's paste listener)
     if (
-      insertText !== '' &&
       typeof win.DataTransfer === 'function' &&
       typeof win.ClipboardEvent === 'function'
     ) {
@@ -462,11 +532,7 @@ export function runtimeFactory(deps, initialPayload) {
         });
         editorEl.dispatchEvent(pasteEv);
         await waitForEditorSync();
-        const afterPaste = readEditorSnapshot(editorEl).text;
-        if (
-          afterPaste === expectedText ||
-          afterPaste.replace(/\u00A0/g, ' ') === expectedText.replace(/\u00A0/g, ' ')
-        ) {
+        if (matchesNormalizedText(readEditorSnapshot(editorEl).text, expectedText)) {
           return true;
         }
       } catch {
@@ -1980,7 +2046,7 @@ export function runtimeFactory(deps, initialPayload) {
 
     const editorEl = state.activeEditor;
     const trigger = state.activeTrigger;
-    const tpl = state.payload?.config?.mcpTemplate || DEFAULT_MCP_TEMPLATE;
+    const tpl = state.payload?.config?.mcpTemplate || DEFAULT_MCP_TPL;
 
     closePopup({ markDismissed: false });
     state.dismissedTokenKey = null;

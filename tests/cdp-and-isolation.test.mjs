@@ -170,6 +170,9 @@ function createSimulatedDomEnvironment() {
     get parentElement() {
       return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
     }
+    get firstElementChild() {
+      return this.childNodes.find((c) => c.nodeType === 1) || null;
+    }
     appendChild(child) {
       if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = this;
@@ -1209,6 +1212,200 @@ test('AI mode appends 2-4 deduplicated frequent items after AI picks and places 
 // ---------------------------------------------------------------------------
 // 5. Portability Audit: Zero Hardcoded Usernames or Home Paths in Repo
 // ---------------------------------------------------------------------------
+test('Official pill insertion recovers via beforeinput delete when execCommand("delete") is a silent no-op after <br> or decorator pill', async () => {
+  const { win, doc, MiniEvent } = createSimulatedDomEnvironment();
+
+  const box = doc.querySelector('[data-testid="agent-input-box"]');
+  box.childNodes = [];
+  const lexicalEl = doc.createElement('div');
+  lexicalEl.setAttribute('data-lexical-editor', 'true');
+  lexicalEl.setAttribute('contenteditable', 'true');
+  lexicalEl.setAttribute('role', 'combobox');
+  lexicalEl.__lexicalEditor = {};
+
+  // Simulated DOM: <p><span data-lexical-decorator="true">alpha-skill</span><br><span>//</span></p>
+  const para = doc.createElement('p');
+  const existingPill = doc.createElement('span');
+  existingPill.setAttribute('contenteditable', 'false');
+  existingPill.setAttribute('data-lexical-decorator', 'true');
+  const pillInner = doc.createElement('span');
+  pillInner.setAttribute('data-testid', 'skill-scope-item-pill');
+  pillInner.setAttribute('data-uri', 'file:///skills/alpha-skill/SKILL.md');
+  existingPill.appendChild(pillInner);
+  existingPill.textContent = 'alpha-skill';
+  existingPill.parentNode = para;
+  const br = doc.createElement('br');
+  br.parentNode = para;
+  const slashText = { nodeType: 3, nodeValue: '//', parentNode: para };
+  para.childNodes = [existingPill, br, slashText];
+  lexicalEl.appendChild(para);
+  box.appendChild(lexicalEl);
+
+  let currentRange = null;
+  doc.createRange = () => ({
+    startContainer: null,
+    startOffset: 0,
+    endContainer: null,
+    endOffset: 0,
+    setStart(n, o) {
+      this.startContainer = n;
+      this.startOffset = o;
+    },
+    setEnd(n, o) {
+      this.endContainer = n;
+      this.endOffset = o;
+    },
+    collapse(toStart) {
+      if (toStart) {
+        this.endContainer = this.startContainer;
+        this.endOffset = this.startOffset;
+      } else {
+        this.startContainer = this.endContainer;
+        this.startOffset = this.endOffset;
+      }
+    },
+  });
+  doc.getSelection = () => ({
+    focusNode: currentRange ? currentRange.endContainer : slashText,
+    focusOffset: currentRange ? currentRange.endOffset : slashText.nodeValue.length,
+    anchorNode: currentRange ? currentRange.startContainer : slashText,
+    rangeCount: currentRange ? 1 : 0,
+    removeAllRanges() {
+      currentRange = null;
+    },
+    addRange(r) {
+      currentRange = r;
+    },
+    getRangeAt() {
+      return currentRange;
+    },
+  });
+
+  // Simulate Chromium 152 + Lexical bug: execCommand('delete') returns true without mutating!
+  let execDeleteCalls = 0;
+  doc.execCommand = (cmd) => {
+    if (cmd === 'delete') {
+      execDeleteCalls += 1;
+      return true;
+    }
+    return false;
+  };
+
+  class MockDataTransfer {
+    constructor() {
+      this.store = new Map();
+    }
+    setData(k, v) {
+      this.store.set(k, String(v));
+    }
+    getData(k) {
+      return this.store.get(k) || '';
+    }
+  }
+  class MockClipboardEvent extends MiniEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.clipboardData = init.clipboardData || null;
+    }
+  }
+  class MockInputEvent extends MiniEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.inputType = init.inputType || '';
+      this.data = init.data ?? null;
+    }
+  }
+  win.DataTransfer = MockDataTransfer;
+  win.ClipboardEvent = MockClipboardEvent;
+  win.InputEvent = MockInputEvent;
+
+  let beforeInputDeleteCount = 0;
+  lexicalEl.addEventListener('beforeinput', (ev) => {
+    if (ev.inputType === 'deleteContentBackward' && currentRange) {
+      beforeInputDeleteCount += 1;
+      const { startContainer, startOffset, endContainer, endOffset } = currentRange;
+      if (startContainer.nodeType === 3 && startContainer === endContainer) {
+        const s = startContainer.nodeValue || '';
+        startContainer.nodeValue = s.slice(0, startOffset) + s.slice(endOffset);
+        // Simulate Lexical appending `<br data-lexical-managed-linebreak="true">` after `<br>`
+        if (startContainer.nodeValue === '') {
+          const managedBr = doc.createElement('br');
+          managedBr.setAttribute('data-lexical-managed-linebreak', 'true');
+          para.appendChild(managedBr);
+        }
+        ev.preventDefault();
+      }
+    }
+  });
+
+  const pastedMarkdowns = [];
+  lexicalEl.addEventListener('paste', (ev) => {
+    const md = ev.clipboardData?.getData('text/plain') || '';
+    if (md.includes('](')) {
+      pastedMarkdowns.push(md);
+      ev.preventDefault();
+    }
+  });
+
+  const scriptSource = buildInjectedScript({
+    items: [
+      {
+        id: 'plugin:demo-plugin',
+        kind: 'plugin',
+        name: 'demo-plugin',
+        displayName: 'Demo Plugin',
+        pluginDisplayName: 'Demo Plugin',
+        pluginPath: '/opt/demo/plugins/demo-plugin',
+        description: 'Demo plugin',
+        slashInsertable: true,
+      },
+    ],
+    config: { plainTextInsert: false, mcpTemplate: '[优先使用 MCP: <list>]' },
+  });
+
+  vm.runInContext(
+    scriptSource,
+    vm.createContext(
+      Object.assign(win, {
+        window: win,
+        globalThis: win,
+        Set,
+        Map,
+        RegExp,
+        JSON,
+        Math,
+        Date,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        Error,
+        AbortController,
+        setTimeout,
+        clearTimeout,
+      })
+    )
+  );
+
+  const api = win[GLOBAL_NAMESPACE];
+  lexicalEl.focus();
+  api.evaluateNow();
+  assert.equal(api.getStatus().isOpen, true);
+
+  win.dispatchEvent(new MiniEvent('keydown', { key: 'Enter', target: lexicalEl }));
+  await new Promise((r) => setTimeout(r, 220));
+
+  assert.equal(beforeInputDeleteCount, 1, 'Should delete via beforeinput deleteContentBackward first on Lexical');
+  assert.equal(execDeleteCalls, 0, 'Should not invoke execCommand("delete") once beforeinput succeeds');
+  assert.equal(slashText.nodeValue, '', 'Should remove // trigger text cleanly');
+  assert.equal(para.childNodes[0], existingPill, 'Must preserve existing official decorator pill');
+  assert.equal(para.childNodes[1], br, 'Must preserve <br> line break');
+  assert.deepEqual(pastedMarkdowns, [' [Demo Plugin](plugin;/opt/demo/plugins/demo-plugin)']);
+
+  api.destroy();
+});
+
 test('Repository source, scripts, tests, and docs contain zero hardcoded local user paths', () => {
   const currentUsername = os.userInfo().username;
   const escapedUser = currentUsername.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -51,7 +51,7 @@
 - **纯键盘交互**：
   - `//` 后继续输入文字实时过滤；`↑`/`↓` 移动高亮；`Space` 切换多选勾选；`←`/`→` 切换分类（`推荐` / `Plugins` / `Skills & Rules` / `MCP` / `Agents`；不劫持 `Tab`）；`Enter` 确认插入；点击外部或失焦关闭。
 - **写回输入框（框架状态同步）**：
-  - 严禁仅修改 `textContent`/`innerText`（可能导致 React/受控编辑器状态不同步、发送时丢失内容）。必须通过 `document.execCommand('insertText')` / `InputEvent` / 原生 value setter 触发编辑器内部状态更新。
+  - 严禁仅修改 `textContent`/`innerText`（可能导致 React/受控编辑器状态不同步、发送时丢失内容）。必须通过 `document.execCommand('insertText')` / `InputEvent`（Lexical 删除分支优先派发 `beforeinput(deleteContentBackward)`，并忽略 `data-lexical-managed-linebreak="true"` 占位换行）/ 原生 value setter 触发编辑器内部状态更新。
 - **运行时隔离与零副作用**：
   - **UI/CSS 隔离**：悬浮层挂载到 `document.body` 下的独立宿主节点（如 `#agy-slash-multi-picker-host`），使用 Shadow DOM 封装全部样式；严禁注入全局样式或修改现有 DOM 节点、类名、属性、布局与滚动容器；关闭态必须设置 `pointer-events: none`。
   - **目标限定与事件最小侵入**：仅当当前焦点落在探测到的**聊天主输入框**时响应 `//`（排除搜索框、设置弹窗、代码编辑器等其他输入控件）；弹窗未打开或处于 IME 组合态时，严禁调用 `preventDefault()` 或 `stopPropagation()`；弹窗打开时仅消费 `↑`/`↓`/`←`/`→`/`Space`/`Enter`/`Esc`。

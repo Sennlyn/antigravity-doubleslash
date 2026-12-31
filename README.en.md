@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.6-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.7-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -91,7 +91,7 @@ Switch between `Local` and `AI` directly inside the popup header:
 ### 4. Zero-Intrusion CDP & Native macOS Menu Bar App
 - Zero third-party Node.js dependencies — clone and run with no `npm install`.
 - Scoped strictly to the main chat composer (ignores search bars, settings dialogs, Monaco, and terminals), respects `event.isComposing` for CJK IMEs, and ignores `https://`, `http://`, `file://`, file paths, and `///`.
-- Native SwiftUI menu bar app in `apps/macos/` (`arm64` · macOS 13+, ~`2.4 MB` `.app` / ~`1.1 MB` `.dmg`) featuring `LSMultipleInstancesProhibited` + POSIX `flock` single-instance locking, `--exit-on-stdin-eof` orphan daemon cleanup, `SMAppService` launch at login, and **macOS Keychain** API key storage.
+- Native SwiftUI menu bar app in `apps/macos/` (`arm64` · macOS 13+, ~`2.6 MB` `.app` / ~`1.1 MB` `.dmg`) featuring `LSMultipleInstancesProhibited` + POSIX `flock` single-instance locking, `--exit-on-stdin-eof` orphan daemon cleanup, `SMAppService` launch at login, **macOS Keychain** API key storage, and on-demand **Check for Updates** (GitHub Releases API with rate-limit-free web redirect fallback).
 
 ---
 
@@ -107,7 +107,7 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 | Platform | Package Format | File to Download | How to Run | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS** (Apple Silicon `arm64` · 13+) | **Native menu bar app (`.dmg` installer)** | `DoubleSlash-0.9.6-arm64.dmg` + `.sha256` | Drag to Applications and launch (requires Node.js `>= 18`) | Fully supported & verified |
+| **macOS** (Apple Silicon `arm64` · 13+) | **Native menu bar app (`.dmg` installer)** | `DoubleSlash-0.9.7-arm64.dmg` + `.sha256` | Drag to Applications and launch (requires Node.js `>= 18`) | Fully supported & verified |
 | **macOS** (Intel `x86_64`) | **No prebuilt `.dmg`; CLI script** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | Requires Node.js `>= 18` |
 | **Windows** (`x64` / `arm64`) | **No `.exe` / `.msi` installer yet; source + PowerShell script** | `Source code (zip)` / `git clone` | Extract and run `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | Zero deps (no `npm install`); starter script, not yet tested on Windows |
 | **Linux** (`x64` / `arm64`) | **No `.AppImage` / `.deb` installer yet; source + Shell script** | `Source code (tar.gz)` / `git clone` | Extract and run `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | Zero deps (no `npm install`); starter script, not yet tested on Linux |
@@ -116,8 +116,8 @@ Switch between `Local` and `AI` directly inside the popup header:
 
 ### macOS Installer (Apple Silicon)
 
-- **Installer**: `DoubleSlash-0.9.6-arm64.dmg` (`arm64` · macOS 13+, ~`1.1 MB`)
-- **Checksum**: `DoubleSlash-0.9.6-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.6-arm64.dmg.sha256`)
+- **Installer**: `DoubleSlash-0.9.7-arm64.dmg` (`arm64` · macOS 13+, ~`1.1 MB`)
+- **Checksum**: `DoubleSlash-0.9.7-arm64.dmg.sha256` (`shasum -a 256 -c DoubleSlash-0.9.7-arm64.dmg.sha256`)
 - **Runtime prerequisite**: **Node.js `>= 18`** installed on your machine (auto-detected from Homebrew, `/usr/local/bin`, nvm, volta, asdf, or fnm).
 
 > Release builds are **Ad-hoc signed** (no paid Apple Developer ID notarization). If Gatekeeper blocks first launch, allow it under *System Settings → Privacy & Security*, or run `xattr -cr /Applications/DoubleSlash.app`.
@@ -137,7 +137,7 @@ cd antigravity-doubleslash
 # Build .app (outputs apps/macos/dist/DoubleSlash.app)
 ./apps/macos/build.sh
 
-# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.6-arm64.dmg)
+# Build .app and DMG (apps/macos/dist/DoubleSlash-0.9.7-arm64.dmg)
 ./apps/macos/build.sh --dmg
 
 # Build and install to /Applications/DoubleSlash.app
@@ -282,7 +282,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, GitHub origin parsing and strict built-in classification, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, and a repo-wide audit preventing hardcoded local usernames or paths (`41 / 41` passing).
+The suite covers `//` trigger and false-positive guards, read-only discovery and secret redaction, GitHub origin parsing and strict built-in classification, bilingual BM25 and intent expansion, AI error fallback and model discovery, translation caching, RFC 6455 WebSocket framing and CDP target filtering, Shadow DOM isolation and teardown, Lexical managed-linebreak and `beforeinput` deletion regression, and a repo-wide audit preventing hardcoded local usernames or paths (`42 / 42` passing).
 
 ---
 

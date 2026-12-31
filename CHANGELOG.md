@@ -2,6 +2,12 @@
 
 All notable changes to **DoubleSlash (`antigravity-doubleslash`)** are documented in this file.
 
+## [0.9.7] - 2026-12-31
+
+- **Official Pill Insertion Fix (`<br>` & Existing Pills)**: Fixed native `contextScopeItemMention` pills silently falling back to plain text in Antigravity `2.43.1` (Chromium `152` + Lexical) when typing `//` right after a `Shift+Enter` line break or an existing decorator pill. Switched Lexical range deletions in `execRangeEdit` to dispatch `InputEvent('beforeinput', { inputType: 'deleteContentBackward' })` first (avoiding Chromium's silent no-op `execCommand('delete')`), added `isDummyLexicalBr()` to ignore `<br data-lexical-managed-linebreak="true">` in snapshot/offset traversal, fixed `confirmSelection` fallback from `DEFAULT_MCP_TEMPLATE` to `DEFAULT_MCP_TPL`, and added a regression test (`42 / 42` passing).
+- **In-App Check for Updates (`apps/macos/`)**: Added on-demand update checking in both the menu bar popover footer and *Settings → 关于*, querying GitHub Releases API (`releases/latest`) with a rate-limit-free `HEAD` web redirect fallback (`/releases/tag/<tag>`), semantic version comparison (`aheadOfLatest` / `upToDate` / `available`), strict HTTPS GitHub host validation, release notes preview, and clear Ad-hoc `.dmg` download guidance.
+- **macOS Startup & Polling Stability**: Added an `isRefreshingStatus` re-entrancy guard in `RuntimeManager.refreshStatus` to prevent overlapping `doctor --json` subprocesses during polling, and skipped synchronous Keychain reads during `runQuickSync` (Node detection / `detach`) via `enrichedEnvironment(includeApiKey: false)` so startup never blocks on a Keychain prompt.
+
 ## [0.9.6] - 2026-12-29
 
 - **Questioning / Interview Intent Recall**: Added a dedicated `追问澄清` intent concept (`问我 / 追问 / 拷问 / 拿不准 / interview / questionnaire / clarify / stress-test`) separated from generic reasoning, plus `CJK_STOP_CHARS` single-character Chinese pronoun filtering (`我 / 你 / 的 / 了 / 个 / 帮`) so interactive interview skills surface at the top instead of unrelated generic tools.

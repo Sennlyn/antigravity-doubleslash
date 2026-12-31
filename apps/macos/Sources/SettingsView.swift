@@ -647,6 +647,49 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
             }
 
+            Section("软件更新") {
+                updateStatusView
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await manager.checkForUpdates(silent: false) }
+                    } label: {
+                        if case .checking = manager.updateState {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("检查中…")
+                            }
+                        } else {
+                            Label(
+                                manager.updateState == .idle ? "检查更新" : "重新检查",
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                        }
+                    }
+                    .disabled({
+                        if case .checking = manager.updateState { return true }
+                        return false
+                    }())
+
+                    if case .available(let info) = manager.updateState {
+                        if let dmg = info.dmgUrl {
+                            Button("下载 DMG 安装包") {
+                                manager.openUpdateURL(dmg)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        Button("查看 Release") {
+                            manager.openUpdateURL(info.releaseUrl)
+                        }
+                    }
+                    Spacer()
+                }
+                Text("通过 GitHub Releases 接口检查最新版本。由于当前为 Ad-hoc 签名，点击下载后由浏览器获取 .dmg，拖入 /Applications 覆盖即可。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("安全与边界") {
                 Label("不修改 /Applications/Antigravity.app 或签名", systemImage: "lock.shield")
                 Label("CDP 强制仅绑定 127.0.0.1 回环地址", systemImage: "network.badge.shield.half.filled")
@@ -657,9 +700,7 @@ struct SettingsView: View {
             Section("操作") {
                 HStack {
                     Button("打开 GitHub 仓库") {
-                        if let url = URL(string: "https://github.com/Sennlyn/antigravity-doubleslash") {
-                            NSWorkspace.shared.open(url)
-                        }
+                        manager.openUpdateURL(RuntimeManager.githubRepoURL)
                     }
                     Spacer()
                     Button("立即卸载注入 (detach)", role: .destructive) {
@@ -670,6 +711,78 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch manager.updateState {
+        case .idle:
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .foregroundStyle(.secondary)
+                Text("当前版本 v\(manager.appVersion) · 尚未检查更新")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在查询 GitHub 最新 Release…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate(let current, _, _):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.green)
+                Text("当前已是最新版本（v\(current)）")
+                    .font(.caption)
+            }
+        case .aheadOfLatest(let current, let latest, let releaseUrl):
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text("本地版本 v\(current) 高于远端最新发布 v\(latest)")
+                    .font(.caption)
+                Spacer()
+                Button("查看远端") {
+                    manager.openUpdateURL(releaseUrl)
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        case .available(let info):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text("发现新版本 \(info.tagName)")
+                        .font(.system(size: 12, weight: .semibold))
+                    if !info.publishedDate.isEmpty {
+                        Text(info.publishedDate)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !info.notesPreview.isEmpty {
+                    Text(info.notesPreview)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .failed(let message):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.orange)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private func applyChanges(saveApiKey: Bool = false) {

@@ -145,7 +145,18 @@ struct MenuBarView: View {
                 Task { await manager.refreshStatus(autoStartIfReady: true) }
             }
         default:
-            if !manager.actionNotice.isEmpty {
+            if case .available(let info) = manager.updateState {
+                actionCard(
+                    icon: "arrow.down.circle",
+                    tint: .accentColor,
+                    title: "发现新版本 \(info.tagName)（当前 v\(manager.appVersion)）",
+                    detail: info.notesPreview.isEmpty ? "前往 GitHub Release 下载新版 DMG 覆盖安装。" : info.notesPreview,
+                    buttonTitle: info.dmgUrl != nil ? "下载 DMG 安装包" : "查看 Release",
+                    disabled: false
+                ) {
+                    manager.openUpdateURL(info.dmgUrl ?? info.releaseUrl)
+                }
+            } else if !manager.actionNotice.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle")
                         .font(.system(size: 11))
@@ -321,6 +332,42 @@ struct MenuBarView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
+
+            Spacer()
+
+            Button {
+                if case .available(let info) = manager.updateState {
+                    manager.openUpdateURL(info.dmgUrl ?? info.releaseUrl)
+                } else {
+                    Task { await manager.checkForUpdates(silent: false) }
+                }
+            } label: {
+                Group {
+                    switch manager.updateState {
+                    case .checking:
+                        Text("检查中…")
+                    case .available(let info):
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 6, height: 6)
+                            Text("新版 \(info.tagName)")
+                        }
+                    default:
+                        Text("检查更新")
+                    }
+                }
+                .font(.system(size: 12))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle({
+                if case .available = manager.updateState { return Color.accentColor }
+                return Color.secondary
+            }())
+            .disabled({
+                if case .checking = manager.updateState { return true }
+                return false
+            }())
 
             Spacer()
 

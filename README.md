@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.6-0071E3?style=flat-square" /></a>
+  <a href="https://github.com/Sennlyn/antigravity-doubleslash/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.7-0071E3?style=flat-square" /></a>
   <a href="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sennlyn/antigravity-doubleslash/actions/workflows/ci.yml/badge.svg?style=flat-square" /></a>
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-0-30D158?style=flat-square" />
@@ -91,7 +91,7 @@
 ### 4. 零侵入 CDP 架构与原生 macOS 菜单栏应用
 - 零第三方 Node.js 依赖，克隆即用，无需 `npm install`。
 - 严格限定在主聊天输入框内响应（排除搜索框、设置弹窗、Monaco/终端编辑器），检查 `event.isComposing` 避免中文输入法误触，排除 `https://`、`http://`、`file://`、文件路径和 `///`。
-- 内置 `apps/macos/` 原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，`.app` 约 `2.4 MB` / `.dmg` 约 `1.1 MB`），提供 `LSMultipleInstancesProhibited` + POSIX `flock` 单实例锁、`--exit-on-stdin-eof` 子进程联动回收、开机自启（`SMAppService`）及 **macOS 钥匙串（Keychain）** 密钥存储。
+- 内置 `apps/macos/` 原生 SwiftUI 菜单栏应用（`arm64` · macOS 13+，`.app` 约 `2.6 MB` / `.dmg` 约 `1.1 MB`），提供 `LSMultipleInstancesProhibited` + POSIX `flock` 单实例锁、`--exit-on-stdin-eof` 子进程联动回收、开机自启（`SMAppService`）、**macOS 钥匙串（Keychain）** 密钥存储与按需 **检查更新**（支持 GitHub Releases API 与无配额限制的网页重定向回退）。
 
 ---
 
@@ -107,7 +107,7 @@
 
 | 平台 | 交付形式 | 下载哪个文件 | 启动方式 | 状态说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS**（Apple Silicon `arm64` · 13+） | **原生菜单栏应用 `.dmg` 安装包** | `DoubleSlash-0.9.6-arm64.dmg` + `.sha256` | 拖入「应用程序」打开即可（需本机 Node.js `>= 18`） | 完整支持并已实机验证 |
+| **macOS**（Apple Silicon `arm64` · 13+） | **原生菜单栏应用 `.dmg` 安装包** | `DoubleSlash-0.9.7-arm64.dmg` + `.sha256` | 拖入「应用程序」打开即可（需本机 Node.js `>= 18`） | 完整支持并已实机验证 |
 | **macOS**（Intel `x86_64`） | **无预编译 `.dmg`，使用 CLI 脚本** | `Source code (tar.gz)` / `git clone` | `./scripts/launch-agy-cdp.sh --with-daemon` | 依赖本机 Node.js `>= 18` |
 | **Windows**（`x64` / `arm64`） | **暂无 `.exe` / `.msi` 安装包，使用源码 + PowerShell 脚本** | `Source code (zip)` / `git clone` | 解压后运行 `.\scripts\launch-agy-cdp.ps1 -WithDaemon` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Windows 实机回归 |
 | **Linux**（`x64` / `arm64`） | **暂无 `.AppImage` / `.deb` 安装包，使用源码 + Shell 脚本** | `Source code (tar.gz)` / `git clone` | 解压后运行 `./scripts/launch-agy-cdp.linux.sh && node ./src/cli.mjs start` | 零依赖免 `npm install`；脚本为扩展位，暂未在 Linux 实机回归 |
@@ -116,8 +116,8 @@
 
 ### macOS 安装包（Apple Silicon）
 
-- **安装包**：`DoubleSlash-0.9.6-arm64.dmg`（`arm64` · macOS 13+，约 `1.1 MB`）
-- **校验文件**：`DoubleSlash-0.9.6-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.6-arm64.dmg.sha256`）
+- **安装包**：`DoubleSlash-0.9.7-arm64.dmg`（`arm64` · macOS 13+，约 `1.1 MB`）
+- **校验文件**：`DoubleSlash-0.9.7-arm64.dmg.sha256`（`shasum -a 256 -c DoubleSlash-0.9.7-arm64.dmg.sha256`）
 - **运行依赖**：本机仍需安装 **Node.js `>= 18`**（应用自动探测 Homebrew / `/usr/local/bin` / nvm / volta / asdf / fnm）。
 
 > 当前 Release 安装包采用本地 **Ad-hoc 签名**（未通过 Apple Developer ID 公证）。拖入「应用程序」后若 macOS 提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -cr /Applications/DoubleSlash.app`。
@@ -137,7 +137,7 @@ cd antigravity-doubleslash
 # 仅构建 .app（输出至 apps/macos/dist/DoubleSlash.app）
 ./apps/macos/build.sh
 
-# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.6-arm64.dmg）
+# 同时生成 DMG 安装包（apps/macos/dist/DoubleSlash-0.9.7-arm64.dmg）
 ./apps/macos/build.sh --dmg
 
 # 构建并安装到 /Applications/DoubleSlash.app
@@ -283,7 +283,7 @@ npm test
 node --test ./tests/*.test.mjs
 ```
 
-测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、GitHub 出处解析与严格官方分类、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载，以及全仓库零硬编码本地路径的可移植性审计（`41 / 41` 通过）。
+测试套件覆盖 `//` 触发与误触排除、只读扫描与敏感字段脱敏、GitHub 出处解析与严格官方分类、中英 BM25 与意图推荐、AI 推荐容错与模型拉取、翻译缓存管理、WebSocket 分帧与 CDP 目标过滤、Shadow DOM 隔离与卸载、Lexical 占位换行与 `beforeinput` 删除回归，以及全仓库零硬编码本地路径的可移植性审计（`42 / 42` 通过）。
 
 ---
 

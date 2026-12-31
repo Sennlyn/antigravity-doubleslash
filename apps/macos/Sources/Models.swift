@@ -98,6 +98,96 @@ struct ModelListResult: Codable, Equatable {
     var error: String
 }
 
+struct ReleaseUpdateInfo: Equatable {
+    var tagName: String
+    var version: String
+    var releaseUrl: String
+    var dmgUrl: String?
+    var publishedDate: String
+    var notesPreview: String
+}
+
+enum UpdateCheckState: Equatable {
+    case idle
+    case checking
+    case upToDate(current: String, latest: String, releaseUrl: String)
+    case aheadOfLatest(current: String, latest: String, releaseUrl: String)
+    case available(info: ReleaseUpdateInfo)
+    case failed(message: String)
+}
+
+struct GitHubReleaseAssetDTO: Decodable {
+    var name: String
+    var browserDownloadUrl: String
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case browserDownloadUrl = "browser_download_url"
+    }
+}
+
+struct GitHubReleaseDTO: Decodable {
+    var tagName: String
+    var htmlUrl: String
+    var body: String?
+    var publishedAt: String?
+    var assets: [GitHubReleaseAssetDTO]?
+
+    enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case htmlUrl = "html_url"
+        case body
+        case publishedAt = "published_at"
+        case assets
+    }
+}
+
+enum VersionComparator {
+    static func normalize(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("v") || s.hasPrefix("V") {
+            s.removeFirst()
+        }
+        if let plus = s.firstIndex(of: "+") {
+            s = String(s[..<plus])
+        }
+        return s
+    }
+
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let aNorm = normalize(lhs)
+        let bNorm = normalize(rhs)
+        let aSplit = aNorm.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let bSplit = bNorm.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let aCore = aSplit[0].split(separator: ".").map { Int($0) ?? 0 }
+        let bCore = bSplit[0].split(separator: ".").map { Int($0) ?? 0 }
+        let count = max(aCore.count, bCore.count)
+        for i in 0..<count {
+            let av = i < aCore.count ? aCore[i] : 0
+            let bv = i < bCore.count ? bCore[i] : 0
+            if av < bv { return .orderedAscending }
+            if av > bv { return .orderedDescending }
+        }
+        let aPre = aSplit.count > 1 ? String(aSplit[1]) : ""
+        let bPre = bSplit.count > 1 ? String(bSplit[1]) : ""
+        if aPre.isEmpty && bPre.isEmpty { return .orderedSame }
+        if aPre.isEmpty { return .orderedDescending }
+        if bPre.isEmpty { return .orderedAscending }
+        return aPre.compare(bPre, options: [.numeric])
+    }
+
+    static func isAllowedUpdateURL(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com"
+    }
+}
+
 struct ModelPreset: Identifiable, Equatable {
     var id: String
     var label: String
